@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { CheckCircle, Check } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { clearUserData } from '@/lib/clearUserData'
 import { useAuth } from '@/contexts/AuthContext'
 import { useSubscription } from '@/hooks/useSubscription'
 import { isNative } from '@/lib/native'
@@ -15,6 +16,7 @@ const TIERS: {
   monthlyPrice: string
   annualPrice: string
   annualMonthly: string
+  savingsLabel: string
   tagline: string
   highlight: boolean
   features: string[]
@@ -23,8 +25,9 @@ const TIERS: {
     id: 'privateer',
     name: 'Privateer',
     monthlyPrice: '£12.99',
-    annualPrice: '£124.99',
-    annualMonthly: '£10.42',
+    annualPrice: '£84.99',
+    annualMonthly: '£7.08',
+    savingsLabel: 'Save 45%',
     tagline: 'For the solo racer',
     highlight: false,
     features: [
@@ -32,15 +35,16 @@ const TIERS: {
       'Full setup logging',
       'Dashboard scanner',
       'Stagger tool',
-      'All analysis features',
+      'Lap analysis & analytics',
     ],
   },
   {
     id: 'team',
     name: 'Team',
     monthlyPrice: '£29.99',
-    annualPrice: '£287.99',
-    annualMonthly: '£24.00',
+    annualPrice: '£149.99',
+    annualMonthly: '£12.50',
+    savingsLabel: 'Save 58%',
     tagline: 'For small racing teams',
     highlight: true,
     features: [
@@ -48,6 +52,8 @@ const TIERS: {
       'Multi-kart management',
       'Shared baseline library',
       'Team manager view',
+      'QR code live setup mode',
+      'Data Logger (AiM, Unipro, Alfano, GoPro)',
       'All Privateer features',
     ],
   },
@@ -55,8 +61,9 @@ const TIERS: {
     id: 'pro_team',
     name: 'Pro Team',
     monthlyPrice: '£49.99',
-    annualPrice: '£479.99',
-    annualMonthly: '£40.00',
+    annualPrice: '£199.99',
+    annualMonthly: '£16.67',
+    savingsLabel: 'Save 67%',
     tagline: 'For professional operations',
     highlight: false,
     features: [
@@ -64,6 +71,7 @@ const TIERS: {
       'Priority support',
       'White-label setup sheets with team branding & logo',
       'Advanced analytics across whole team roster',
+      'GoPro side-by-side video telemetry (coming soon)',
       'All Team features',
     ],
   },
@@ -90,7 +98,7 @@ export function SubscribePage() {
         </div>
         <button
           type="button"
-          onClick={() => void supabase.auth.signOut()}
+          onClick={() => void (async () => { await clearUserData(); await supabase.auth.signOut() })()}
           className="px-6 py-2.5 bg-bg-elevated border border-border-color text-text-primary text-sm font-semibold rounded-card cursor-pointer hover:bg-bg-card transition-colors"
         >
           Sign Out
@@ -194,12 +202,12 @@ export function SubscribePage() {
 
   return (
     <div className="h-screen bg-bg-primary flex flex-col items-center justify-center p-4 overflow-hidden">
-      <div className="w-full max-w-5xl flex flex-col gap-5">
+      <div className="w-full max-w-5xl flex flex-col gap-3">
 
         {/* Header */}
-        <div className="flex flex-col items-center text-center gap-3">
-          <img src="/logo-pdf.png" alt="Kart Connect" className="w-40 object-contain mb-1" />
-          <h1 className="font-heading text-2xl font-bold uppercase tracking-wide text-text-primary">
+        <div className="flex flex-col items-center text-center gap-1.5">
+          <img src="/logo-pdf.png" alt="Kart Connect" className="w-32 object-contain" />
+          <h1 className="font-heading text-xl font-bold uppercase tracking-wide text-text-primary">
             Choose your plan
           </h1>
           <p className="text-text-muted text-sm">
@@ -207,7 +215,7 @@ export function SubscribePage() {
           </p>
 
           {/* Billing toggle */}
-          <div className="flex items-center gap-1 bg-bg-elevated border border-border-color rounded-full p-1 mt-1">
+          <div className="flex items-center gap-1 bg-bg-elevated border border-border-color rounded-full p-1">
             <button
               type="button"
               onClick={() => setInterval('month')}
@@ -235,7 +243,7 @@ export function SubscribePage() {
                 'text-[10px] font-bold px-1.5 py-0.5 rounded-full',
                 interval === 'year' ? 'bg-bg-primary/20 text-bg-primary' : 'bg-green-500/20 text-green-400',
               ].join(' ')}>
-                2 months free
+                Save up to 67%
               </span>
             </button>
           </div>
@@ -249,12 +257,12 @@ export function SubscribePage() {
         )}
 
         {/* Tier cards */}
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-3 gap-3">
           {TIERS.map(tier => (
             <div
               key={tier.id}
               className={[
-                'relative flex flex-col rounded-card border p-5 gap-3',
+                'relative flex flex-col rounded-card border p-4 gap-2',
                 tier.highlight
                   ? 'bg-bg-elevated border-accent-primary ring-1 ring-accent-primary'
                   : 'bg-bg-card border-border-color',
@@ -272,28 +280,28 @@ export function SubscribePage() {
               )}
 
               <div>
-                <h2 className="font-heading text-xl font-bold text-text-primary">{tier.name}</h2>
-                <p className="text-text-muted text-sm mt-0.5">{tier.tagline}</p>
+                <h2 className="font-heading text-base font-bold text-text-primary">{tier.name}</h2>
+                <p className="text-text-muted text-xs mt-0.5">{tier.tagline}</p>
               </div>
 
               <div>
                 {interval === 'month' ? (
                   <div className="flex items-end gap-1">
-                    <span className="font-heading text-3xl font-bold text-text-primary">{tier.monthlyPrice}</span>
+                    <span className="font-heading text-2xl font-bold text-text-primary">{tier.monthlyPrice}</span>
                     <span className="text-text-muted mb-0.5 text-xs">/month</span>
                   </div>
                 ) : (
                   <div>
                     <div className="flex items-end gap-1">
-                      <span className="font-heading text-3xl font-bold text-text-primary">{tier.annualPrice}</span>
+                      <span className="font-heading text-2xl font-bold text-text-primary">{tier.annualPrice}</span>
                       <span className="text-text-muted mb-0.5 text-xs">/year</span>
                     </div>
-                    <p className="text-text-muted text-xs mt-0.5">{tier.annualMonthly}/month · <span className="text-green-400 font-semibold">2 months free</span></p>
+                    <p className="text-text-muted text-xs mt-0.5">{tier.annualMonthly}/month · <span className="text-green-400 font-semibold">{tier.savingsLabel}</span></p>
                   </div>
                 )}
               </div>
 
-              <ul className="space-y-2 flex-1">
+              <ul className="space-y-1.5 flex-1">
                 {tier.features.map(f => (
                   <li key={f} className="flex items-start gap-2 text-sm text-text-primary">
                     <Check size={12} className="text-accent-primary flex-shrink-0 mt-0.5" />
@@ -307,7 +315,7 @@ export function SubscribePage() {
                 onClick={() => void handleSubscribe(tier.id)}
                 disabled={loadingTier !== null}
                 className={[
-                  'w-full flex items-center justify-center gap-2 py-2.5 font-heading font-bold uppercase tracking-wider rounded-card text-xs transition-opacity disabled:opacity-60 cursor-pointer',
+                  'w-full flex items-center justify-center gap-2 py-2 font-heading font-bold uppercase tracking-wider rounded-card text-xs transition-opacity disabled:opacity-60 cursor-pointer',
                   tier.highlight
                     ? 'bg-accent-primary text-bg-primary'
                     : 'bg-bg-primary border border-border-color text-text-primary hover:border-accent-primary hover:text-accent-primary',

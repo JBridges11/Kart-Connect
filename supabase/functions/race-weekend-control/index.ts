@@ -68,12 +68,17 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'extend') {
-      const current = weekend.expires_at ? new Date(weekend.expires_at) : new Date()
-      const newExpiry = new Date(current.getTime() + 24 * 60 * 60 * 1000).toISOString()
+      const newExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
 
       await supabase.from('race_weekends').update({
         expires_at: newExpiry,
+        ended_at: null,
+        is_live: true,
       }).eq('id', race_weekend_id)
+
+      await supabase.from('race_weekend_drivers').update({
+        token_is_active: true,
+      }).eq('race_weekend_id', race_weekend_id)
 
       return new Response(JSON.stringify({ success: true, new_expires_at: newExpiry }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },

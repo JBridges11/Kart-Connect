@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { Button, Input } from '@/components/ui'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { isNative } from '@/lib/native'
+
+const TURNSTILE_SITE_KEY = '0x4AAAAAAF-rrmKqmWDR2Rwq'
 
 type Mode = 'signin' | 'register' | 'forgot'
 
@@ -40,6 +42,51 @@ export function LoginPage({ defaultMode = 'signin' }: Props) {
   const [mfaChallengeId, setMfaChallengeId] = useState<string | null>(null)
   const [mfaLoading, setMfaLoading] = useState(false)
 
+  // Turnstile captcha (web only)
+  const [, setCaptchaToken] = useState<string | null>(null)
+  const captchaTokenRef = useRef<string | null>(null)
+  const turnstileRef    = useRef<HTMLDivElement>(null)
+  const widgetIdRef     = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (isNative) return
+    const ts = window as unknown as { turnstile?: { render: (el: HTMLElement, opts: object) => string; reset: (id: string) => void; remove: (id: string) => void } }
+
+    const renderWidget = () => {
+      if (!turnstileRef.current || !ts.turnstile) return
+      widgetIdRef.current = ts.turnstile.render(turnstileRef.current, {
+        sitekey: TURNSTILE_SITE_KEY,
+        size: 'invisible',
+        callback: (token: string) => { setCaptchaToken(token); captchaTokenRef.current = token },
+        'expired-callback': () => { setCaptchaToken(null); captchaTokenRef.current = null },
+        'error-callback':   () => { setCaptchaToken(null); captchaTokenRef.current = null },
+      })
+    }
+
+    if (ts.turnstile) {
+      renderWidget()
+    } else {
+      const existing = document.getElementById('turnstile-script')
+      if (!existing) {
+        const script = document.createElement('script')
+        script.id  = 'turnstile-script'
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+        script.async = true
+        script.onload = renderWidget
+        document.head.appendChild(script)
+      } else {
+        existing.addEventListener('load', renderWidget)
+      }
+    }
+
+    return () => {
+      if (widgetIdRef.current && ts.turnstile) {
+        ts.turnstile.remove(widgetIdRef.current)
+        widgetIdRef.current = null
+      }
+    }
+  }, [])
+
   const labels = {
     en:    { signin: 'Sign In',        register: 'Create Account', submit_signin: 'Sign In',       submit_register: 'Create Account', toggle_to_register: 'New here? Create an account', toggle_to_signin: 'Already have an account? Sign in', email: 'Email', password: 'Password', confirm: 'Check Your Email', confirm_body: (e: string) => `We sent a confirmation link to ${e}. Click it to activate your account.`, back: 'Back to sign in' },
     'en-us': { signin: 'Sign In',      register: 'Create Account', submit_signin: 'Sign In',       submit_register: 'Create Account', toggle_to_register: 'New here? Create an account', toggle_to_signin: 'Already have an account? Sign in', email: 'Email', password: 'Password', confirm: 'Check Your Email', confirm_body: (e: string) => `We sent a confirmation link to ${e}. Click it to activate your account.`, back: 'Back to sign in' },
@@ -51,13 +98,44 @@ export function LoginPage({ defaultMode = 'signin' }: Props) {
 
   const L = labels[language as keyof typeof labels] ?? labels.en
 
+  function resetCaptcha() {
+    const ts = window as unknown as { turnstile?: { reset: (id: string) => void } }
+    if (widgetIdRef.current && ts.turnstile) {
+      ts.turnstile.reset(widgetIdRef.current)
+      setCaptchaToken(null)
+      captchaTokenRef.current = null
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
     setLoading(true)
 
+    // Wait up to 5 seconds for Turnstile to generate a token (reads ref, not stale state)
+    let token = captchaTokenRef.current
+    if (!isNative && !token) {
+      token = await new Promise<string | null>(resolve => {
+        const deadline = Date.now() + 5000
+        const poll = setInterval(() => {
+          if (captchaTokenRef.current) { clearInterval(poll); resolve(captchaTokenRef.current) }
+          else if (Date.now() > deadline) { clearInterval(poll); resolve(null) }
+        }, 100)
+      })
+    }
+
+    if (!isNative && !token) {
+      setError('Security check timed out — please refresh the page and try again.')
+      setLoading(false)
+      return
+    }
+
     if (mode === 'signin') {
-      const { error: err } = await supabase.auth.signInWithPassword({ email, password })
+      const { error: err } = await supabase.auth.signInWithPassword({
+        email, password,
+        options: { captchaToken: token ?? undefined },
+      })
+      resetCaptcha()
       if (err) { setError(err.message); setLoading(false); return }
       // Check if MFA is required
       const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
@@ -75,7 +153,11 @@ export function LoginPage({ defaultMode = 'signin' }: Props) {
       }
       navigate('/')
     } else {
-      const { error: err } = await supabase.auth.signUp({ email, password })
+      const { error: err } = await supabase.auth.signUp({
+        email, password,
+        options: { captchaToken: token ?? undefined },
+      })
+      resetCaptcha()
       if (err) setError(err.message)
       else setRegistered(true)
     }
@@ -323,6 +405,9 @@ export function LoginPage({ defaultMode = 'signin' }: Props) {
                 Forgot password?
               </button>
             )}
+
+            {/* Invisible Turnstile widget — renders nothing visible */}
+            {!isNative && <div ref={turnstileRef} />}
           </form>
         </div>
       </div>

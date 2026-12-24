@@ -47,7 +47,7 @@ export async function uploadSession(
   const durationS = 'durationS' in sess ? sess.durationS : null
 
   const { data: row, error: insertErr } = await supabase
-    .from('sessions')
+    .from('data_sessions')
     .insert({
       user_id:      userId,
       filename:     file.name,
@@ -70,7 +70,7 @@ export async function uploadSession(
 // List all sessions for the current user, newest first
 export async function listSessions(): Promise<SessionMeta[]> {
   const { data, error } = await supabase
-    .from('sessions')
+    .from('data_sessions')
     .select('id, filename, brand, lap_count, duration_s, created_at, storage_path')
     .order('created_at', { ascending: false })
     .limit(100)
@@ -101,5 +101,5 @@ export async function loadSession(meta: SessionMeta): Promise<ParseResult> {
 // Delete a session (Storage + metadata row)
 export async function deleteSession(meta: SessionMeta): Promise<void> {
   await supabase.storage.from('session-files').remove([meta.storage_path])
-  await supabase.from('sessions').delete().eq('id', meta.id)
+  await supabase.from('data_sessions').delete().eq('id', meta.id)
 }

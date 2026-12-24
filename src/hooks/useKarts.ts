@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { Kart } from '@/types'
 import { supabase } from '@/lib/supabase'
-import { cacheAll, getCached } from '@/lib/localDB'
+import { cacheAll, replaceAll, getCached } from '@/lib/localDB'
 
 export function useKarts() {
   const [data, setData] = useState<Kart[]>([])
@@ -29,7 +29,7 @@ export function useKarts() {
       setOffline(false)
       setError(null)
       setData(rows)
-      void cacheAll('karts', rows as unknown as Record<string, unknown>[])
+      void replaceAll('karts', rows as unknown as Record<string, unknown>[])
     }
     setLoading(false)
   }, [])

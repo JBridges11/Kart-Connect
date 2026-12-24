@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
-import { cacheAll, getCached } from '@/lib/localDB'
+import { replaceAll, getCached } from '@/lib/localDB'
 
 export interface RaceWeekend {
   id: string
@@ -72,7 +72,7 @@ export function useRaceWeekends() {
       setError(err.message)
     } else {
       setData((rows ?? []) as RaceWeekend[])
-      void cacheAll('race_weekends', (rows ?? []) as unknown as Record<string, unknown>[])
+      void replaceAll('race_weekends', (rows ?? []) as unknown as Record<string, unknown>[])
     }
     setLoading(false)
   }, [])

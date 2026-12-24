@@ -10,6 +10,7 @@ import { useRaceWeekends } from '@/hooks/useRaceWeekends'
 import { useSubscription } from '@/hooks/useSubscription'
 import { supabase } from '@/lib/supabase'
 import { lapMsToString, formatDate } from '@/lib/formatters'
+import { fetchRainForecast, fetchPrecipTimeline } from '@/lib/weather'
 
 function getGreeting(): string {
   const h = new Date().getHours()
@@ -41,44 +42,43 @@ export function DashboardPage() {
 
   const trackCount = new Set(sessions.map(s => (s as typeof s & { track_id?: string }).track_id).filter(Boolean)).size
 
-  // Rain forecast banner
-  const [rainAlert, setRainAlert] = useState<string | null>(null)
+  // Weather summary — always visible, matches Weather page colours + language
+  const [wxSummary, setWxSummary] = useState<{ text: string; emoji: string; color: string } | null>(null)
   useEffect(() => {
     if (!navigator.geolocation) return
     navigator.geolocation.getCurrentPosition(async ({ coords }) => {
       try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.latitude}&longitude=${coords.longitude}&hourly=precipitation_probability&current=precipitation,weather_code&forecast_days=1&timezone=auto`
-        const res = await fetch(url)
-        const data = await res.json()
-        // Check if it's currently raining using actual precipitation + weather code
-        const currentPrecip: number = data.current?.precipitation ?? 0
-        const currentCode: number = data.current?.weather_code ?? 0
-        if (currentPrecip > 0.1 || currentCode >= 51) {
-          setRainAlert('Raining now')
-          return
-        }
-        const times: string[] = data.hourly?.time ?? []
-        const probs: number[] = data.hourly?.precipitation_probability ?? []
-        const now = new Date()
-        // Include current hour (up to 60 min in the past) + next 6 hours
-        let found = false
-        for (let i = 0; i < times.length; i++) {
-          const t = new Date(times[i])
-          const diffMs = t.getTime() - now.getTime()
-          if (diffMs < -60 * 60 * 1000 || diffMs > 6 * 60 * 60 * 1000) continue
-          if (probs[i] >= 40) {
-            const diffMins = Math.max(0, Math.round(diffMs / 60000))
-            if (diffMins < 60) {
-              setRainAlert(diffMins <= 5 ? 'Rain expected very soon' : `Rain expected in ${diffMins} minutes`)
-            } else {
-              const timeStr = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-              setRainAlert(`Rain expected at ${timeStr}`)
-            }
-            found = true
-            break
+        const lat = coords.latitude
+        const lng = coords.longitude
+        const [forecast, timeline] = await Promise.all([
+          fetchRainForecast(lat, lng),
+          fetchPrecipTimeline(lat, lng),
+        ])
+        const firstRainSlot = timeline.find(s => s.mm >= 0.1)
+        const timelineMins = firstRainSlot ? timeline.indexOf(firstRainSlot) * 15 : null
+        const currentlyRaining = (forecast?.currentlyRaining ?? false) || (timeline[0]?.mm ?? 0) >= 0.1
+        const a = forecast?.minutesUntilRain ?? null
+        const b = timelineMins
+        const mins = a !== null && b !== null ? Math.min(a, b) : (a ?? b)
+
+        if (currentlyRaining || mins === 0) {
+          const mm = timeline[0]?.mm ?? 0
+          const intensity = mm >= 5 ? 'Heavy rain' : mm >= 2 ? 'Moderate rain' : mm >= 0.5 ? 'Light rain' : 'Rain'
+          setWxSummary({ text: `${intensity} now`, emoji: '🌧️', color: 'text-red-400' })
+        } else if (mins !== null) {
+          const mm = firstRainSlot?.mm ?? 0.1
+          const intensity = mm >= 5 ? 'Heavy rain' : mm >= 2 ? 'Moderate rain' : mm >= 0.5 ? 'Light rain' : 'Drizzle'
+          if (mins <= 60) {
+            const color = mins <= 15 ? 'text-red-400' : mins <= 45 ? 'text-amber-400' : 'text-sky-400'
+            setWxSummary({ text: `${intensity} in ~${mins} min`, emoji: '🌦️', color })
+          } else {
+            const rainTime = new Date(Date.now() + mins * 60000)
+            const timeStr = rainTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            setWxSummary({ text: `${intensity} expected at ${timeStr}`, emoji: '🌦️', color: 'text-sky-400' })
           }
+        } else {
+          setWxSummary({ text: 'Clear for the next 2 hours', emoji: '☀️', color: 'text-yellow-400' })
         }
-        if (!found) setRainAlert('No rain expected in the next 6 hours')
       } catch {}
     }, () => {}, { timeout: 8000 })
   }, [])
@@ -149,19 +149,18 @@ export function DashboardPage() {
   })()
 
 
-  const isRainingNow = rainAlert === 'Raining now'
-  const isClear = rainAlert?.startsWith('No rain') ?? true
-  const dotColour = isRainingNow ? 'bg-red-400' : isClear ? 'bg-green-400' : 'bg-blue-400'
-  const textColour = isRainingNow ? 'text-red-400' : isClear ? 'text-green-400' : 'text-blue-400'
-  const rainBadge = rainAlert ? (
-    <div className="flex items-center gap-2">
-      <span className={`w-2 h-2 rounded-full flex-shrink-0 ${dotColour}`} />
-      <span className={`text-xs font-semibold ${textColour}`}>{rainAlert}</span>
-    </div>
+  const wxBadge = wxSummary ? (
+    <button
+      onClick={() => navigate('/weather')}
+      className="flex items-center gap-1.5 hover:opacity-75 transition-opacity"
+    >
+      <span className="text-sm leading-none">{wxSummary.emoji}</span>
+      <span className={`text-xs font-semibold ${wxSummary.color}`}>{wxSummary.text}</span>
+    </button>
   ) : undefined
 
   return (
-    <PageWrapper title="" leftContent={rainBadge}>
+    <PageWrapper title="" leftContent={wxBadge}>
 
       {/* Post-checkout welcome banner */}
       {showBanner && (
@@ -336,73 +335,6 @@ export function DashboardPage() {
           </div>
         )}
 
-        {/* Selection action bar */}
-        {selectedSessions.length > 0 && (() => {
-          const selA = sessions.find(s => s.id === selectedSessions[0])
-          const selB = sessions.find(s => s.id === selectedSessions[1])
-          const canCompare = selectedSessions.length === 2 &&
-            !!selA && !!selB &&
-            selA.track_id === selB.track_id
-          return (
-            <div className={[
-              'mb-4 p-3 rounded-card border flex items-center gap-3 flex-wrap',
-              canCompare
-                ? 'bg-accent-primary/10 border-accent-primary/30'
-                : 'bg-red-500/10 border-red-500/20',
-            ].join(' ')}>
-              <span className="text-sm text-text-primary flex-1 min-w-0">
-                <span className="font-semibold">{selectedSessions.length} selected</span>
-                {canCompare && selA && (
-                  <span className="text-xs text-text-muted ml-2">{selA.track?.name}</span>
-                )}
-              </span>
-              {canCompare && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/compare?a=${selectedSessions[0]}&b=${selectedSessions[1]}`)}
-                  className="flex items-center gap-1.5 text-xs text-accent-primary hover:opacity-80 font-semibold cursor-pointer transition-opacity"
-                >
-                  <ArrowLeftRight size={12} /> Compare Setups
-                </button>
-              )}
-              {!confirmDelete ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="flex items-center gap-1.5 text-xs text-red-500 hover:text-red-400 cursor-pointer transition-colors"
-                >
-                  <Trash2 size={12} /> Delete
-                </button>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-red-500 font-semibold">Are you sure?</span>
-                  <button
-                    type="button"
-                    onClick={deleteSelected}
-                    disabled={deleting}
-                    className="text-xs bg-red-500 hover:bg-red-600 text-white rounded px-2 py-1 cursor-pointer transition-colors disabled:opacity-50"
-                  >
-                    {deleting ? 'Deleting…' : 'Yes, delete'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="text-xs text-text-muted hover:text-text-primary cursor-pointer transition-colors"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => { setSelectedSessions([]); setConfirmDelete(false) }}
-                className="text-xs text-text-muted hover:text-text-primary cursor-pointer transition-colors"
-              >
-                Clear
-              </button>
-            </div>
-          )
-        })()}
 
         {loading ? (
           <div className="text-text-muted text-sm">Loading…</div>
@@ -533,6 +465,82 @@ export function DashboardPage() {
         <div className="h-1 w-full" style={{ background: 'linear-gradient(to right, #E8FF00, #22C55E, #A855F7)' }} />
       </div>
 
+
+      {/* Fixed selection bar — stays visible while scrolling */}
+      {selectedSessions.length > 0 && (() => {
+        const selA = sessions.find(s => s.id === selectedSessions[0])
+        const selB = sessions.find(s => s.id === selectedSessions[1])
+        const canCompare = selectedSessions.length === 2 &&
+          !!selA && !!selB &&
+          selA.track_id === selB.track_id
+        return (
+          <div className="fixed bottom-4 left-0 right-0 z-50 flex justify-center px-4 pointer-events-none">
+            <div className={[
+              'pointer-events-auto flex items-center gap-3 flex-wrap px-4 py-3 rounded-card border shadow-xl max-w-lg w-full',
+              canCompare
+                ? 'bg-bg-card border-accent-primary/40'
+                : 'bg-bg-card border-red-500/30',
+            ].join(' ')}>
+              <span className="text-sm text-text-primary flex-1 min-w-0">
+                <span className="font-semibold">{selectedSessions.length} selected</span>
+                {!canCompare && selectedSessions.length === 2 && (
+                  <span className="text-xs text-text-muted ml-2">— sessions must be at the same track</span>
+                )}
+                {!canCompare && selectedSessions.length === 1 && (
+                  <span className="text-xs text-text-muted ml-2">— select one more to compare</span>
+                )}
+                {canCompare && selA && (
+                  <span className="text-xs text-text-muted ml-2">{selA.track?.name}</span>
+                )}
+              </span>
+              {canCompare && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/compare?a=${selectedSessions[0]}&b=${selectedSessions[1]}`)}
+                  className="flex items-center gap-1.5 text-xs bg-accent-primary text-bg-base font-bold px-3 py-1.5 rounded-card hover:opacity-90 cursor-pointer transition-opacity"
+                >
+                  <ArrowLeftRight size={12} /> Compare Setups
+                </button>
+              )}
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="flex items-center gap-1.5 text-xs text-red-500 hover:text-red-400 cursor-pointer transition-colors"
+                >
+                  <Trash2 size={12} /> Delete
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-red-500 font-semibold">Are you sure?</span>
+                  <button
+                    type="button"
+                    onClick={deleteSelected}
+                    disabled={deleting}
+                    className="text-xs bg-red-500 hover:bg-red-600 text-white rounded px-2 py-1 cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    {deleting ? 'Deleting…' : 'Yes, delete'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="text-xs text-text-muted hover:text-text-primary cursor-pointer transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => { setSelectedSessions([]); setConfirmDelete(false) }}
+                className="text-xs text-text-muted hover:text-text-primary cursor-pointer transition-colors"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )
+      })()}
 
     </PageWrapper>
   )

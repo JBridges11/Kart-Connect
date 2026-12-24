@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { html as passwordResetHtml }       from './templates/password-reset.ts'
 import { html as emailAddressChangedHtml } from './templates/email-address-changed.ts'
 import { html as emailChangeConfirmHtml }  from './templates/email-change-confirm.ts'
+import { html as signupConfirmHtml }       from './templates/signup-confirm.ts'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -91,9 +92,51 @@ serve(async (req) => {
 
   try {
     // -----------------------------------------------------------------------
+    // Email Confirmation  (action_type = "signup")
+    //
+    // Confirmation URL follows Supabase Send Email hook docs:
+    //   {SUPABASE_URL}/auth/v1/verify?token={token_hash}&type=signup&redirect_to={redirect_to}
+    // token_hash (not the raw token) is used — Supabase verifies it and then
+    // redirects the user to redirect_to with a fresh session in the URL hash.
+    // -----------------------------------------------------------------------
+    if (actionType === 'signup') {
+      const email = user?.email as string | undefined
+      if (!email) {
+        console.log('[account-emails] signup: no user email — skipping')
+        return new Response(JSON.stringify({ success: true }), { status: 200 })
+      }
+
+      const fullName    = (user?.user_metadata?.full_name as string | undefined) ?? ''
+      const firstName   = fullName.split(' ')[0].trim() || 'Racer'
+      const tokenHash   = email_data?.token_hash as string | undefined
+      const redirectTo  = email_data?.redirect_to as string | undefined
+      const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
+
+      const confirmUrl = tokenHash
+        ? `${supabaseUrl}/auth/v1/verify?token=${tokenHash}&type=signup&redirect_to=${encodeURIComponent(redirectTo ?? appUrl)}`
+        : appUrl
+
+      // Log the full confirm URL (not the token itself) for debugging
+      console.log('[account-emails] signup: confirmUrl:', confirmUrl)
+
+      const confirmUrlHref = confirmUrl.replaceAll('&', '&amp;')
+
+      let html = signupConfirmHtml
+      html = html
+        .replaceAll('{{first_name}}',       firstName)
+        .replaceAll('{{confirm_url_href}}',  confirmUrlHref)
+        .replaceAll('{{confirm_url_text}}',  confirmUrl)
+        .replaceAll('{{privacy_url}}',       `${appUrl}/privacy`)
+        .replaceAll('{{terms_url}}',         `${appUrl}/terms`)
+
+      await sendResendEmail(email, 'Confirm your Kart Connect email address', html)
+      console.log('[account-emails] ✓ Signup confirmation email sent to:', email)
+    }
+
+    // -----------------------------------------------------------------------
     // Password Reset  (action_type = "recovery")
     // -----------------------------------------------------------------------
-    if (actionType === 'recovery') {
+    else if (actionType === 'recovery') {
       const email = user?.email as string | undefined
       if (!email) {
         console.log('[account-emails] recovery: no user email — skipping')

@@ -56,6 +56,18 @@ export async function cacheAll(store: StoreName, rows: Record<string, unknown>[]
   await tx.done
 }
 
+/** Clear the store then write all rows in a single transaction.
+ *  Use instead of cacheAll for full-list fetches so stale records from a
+ *  previous account are evicted when the new user has fewer (or zero) records.
+ */
+export async function replaceAll(store: StoreName, rows: Record<string, unknown>[]) {
+  const db = await getDB()
+  const tx = db.transaction(store, 'readwrite')
+  await tx.store.clear()
+  await Promise.all(rows.map(r => tx.store.put(r)))
+  await tx.done
+}
+
 export async function getCached(store: StoreName): Promise<Record<string, unknown>[]> {
   const db = await getDB()
   return db.getAll(store)
@@ -89,4 +101,18 @@ export async function getPendingSyncOps(): Promise<SyncOperation[]> {
 export async function removeSyncOp(id: string) {
   const db = await getDB()
   await db.delete('sync_queue', id)
+}
+
+export async function clearAllCachedData(): Promise<void> {
+  const db = await getDB()
+  const stores = [
+    'sessions', 'karts', 'tracks', 'lap_times', 'setups', 'events', 'race_weekends', 'sync_queue',
+  ] as const
+  await Promise.all(
+    stores.map(store => {
+      const tx = db.transaction(store, 'readwrite')
+      void tx.store.clear()
+      return tx.done
+    })
+  )
 }

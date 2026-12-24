@@ -21,25 +21,18 @@ export function RadarMap({ lat, lng }: Props) {
   const [isPlaying, setIsPlaying]     = useState(false)
   const [loading, setLoading]         = useState(true)
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const [hasForecast, setHasForecast] = useState(true)
-  const [showPlaceholder, setShowPlaceholder] = useState(false)
+  const [fetchError, setFetchError] = useState(false)
 
   // Swap to a specific frame directly — pure Leaflet, no React effects
   function swapFrame(idx: number) {
     const map = mapRef.current
     const frm = framesRef.current[idx]
-    if (!map || !frm) return
-    if (!frm.isPlaceholder && frm.path) {
-      radarRef.current?.remove()
-      radarRef.current = L.tileLayer(
-        `${hostRef.current}${frm.path}/256/{z}/{x}/{y}/6/1_0.png`,
-        { opacity: 0.8, zIndex: 200, maxNativeZoom: 7 }
-      ).addTo(map)
-      setShowPlaceholder(false)
-    } else {
-      // Keep last known tile visible, show overlay
-      setShowPlaceholder(true)
-    }
+    if (!map || !frm || !frm.path) return
+    radarRef.current?.remove()
+    radarRef.current = L.tileLayer(
+      `${hostRef.current}${frm.path}/256/{z}/{x}/{y}/6/1_0.png`,
+      { opacity: 0.8, zIndex: 200, maxNativeZoom: 7 }
+    ).addTo(map)
     activeIdxRef.current = idx
     setActiveIdx(idx)
   }
@@ -87,29 +80,17 @@ export function RadarMap({ lat, lng }: Props) {
           }
         }
         hostRef.current = data.host
-        const past    = data.radar.past.map(f => ({ ...f, isNowcast: false, isPlaceholder: false }))
-        const nowcast = (data.radar.nowcast ?? []).map(f => ({ ...f, isNowcast: true, isPlaceholder: false }))
-        setHasForecast(nowcast.length > 0)
+        const past = data.radar.past.map(f => ({ ...f, isNowcast: false, isPlaceholder: false }))
 
-        // Always build 3 future slots (+10, +20, +30 min) from current time.
-        // If RainViewer has a nowcast frame close to that time, use it — otherwise placeholder.
-        const nowUnix = Math.floor(Date.now() / 1000)
-        const futureSlots: Frame[] = [600, 1200, 1800].map(offset => {
-          const t = nowUnix + offset
-          const match = nowcast.find(f => Math.abs(f.time - t) < 400)
-          return match ?? { time: t, path: null, isNowcast: true, isPlaceholder: true }
-        })
-
-        // Last 6 past frames (60 min history) + 3 future slots
-        const recentPast = past.slice(-6)
-        const all = [...recentPast, ...futureSlots]
-        framesRef.current = all
-        setFrames(all)
-        // Land on last past frame (most recent observed, just before now)
-        const lastPastIdx = recentPast.length - 1
-        swapFrame(Math.max(0, Math.min(lastPastIdx, all.length - 1)))
-      } catch { /* silent */ }
-      finally { setLoading(false) }
+        // Last 18 past frames (up to 3 hours of history — however many RainViewer has)
+        const recentPast = past.slice(-18)
+        framesRef.current = recentPast
+        setFrames(recentPast)
+        // Land on the most recent frame
+        swapFrame(recentPast.length - 1)
+      } catch {
+        setFetchError(true)
+      } finally { setLoading(false) }
     }
     void load()
     const id = setInterval(() => void load(), 10 * 60 * 1000)
@@ -186,11 +167,12 @@ export function RadarMap({ lat, lng }: Props) {
           style={isFullscreen ? {} : { height: 'clamp(280px, 55vw, 420px)' }}
         />
 
-        {/* Placeholder overlay when no tile exists for this future slot */}
-        {showPlaceholder && (
+
+        {/* Error overlay */}
+        {!loading && fetchError && (
           <div className="absolute inset-0 z-[500] flex items-center justify-center rounded-card pointer-events-none"
-            style={{ background: 'rgba(0,0,0,0.45)' }}>
-            <p className="text-white/70 text-xs text-center px-4">No radar data for this time<br/>Showing last known observation</p>
+            style={{ background: 'rgba(0,0,0,0.5)' }}>
+            <p className="text-white/70 text-xs text-center px-4">Could not load radar data<br/>Check your connection and try refreshing</p>
           </div>
         )}
 
@@ -213,9 +195,7 @@ export function RadarMap({ lat, lng }: Props) {
             <span className="font-mono text-text-primary font-semibold">
               {activeFrame ? hhmm(activeFrame.time) : ''}
             </span>
-            <span className={`font-semibold ${activeFrame?.isNowcast ? 'text-sky-400' : 'text-text-muted'}`}>
-              {activeFrame?.isNowcast ? 'Forecast' : 'Observed'}
-            </span>
+            <span className="text-text-muted font-semibold">Observed</span>
           </div>
 
           <div className="flex items-center gap-3">
@@ -241,30 +221,18 @@ export function RadarMap({ lat, lng }: Props) {
           </div>
 
           <div className="flex justify-between pl-11 relative">
-            {frames.map((f, i) => {
-              // Insert a NOW marker before the first nowcast frame
-              const isFirstNowcast = f.isNowcast && (i === 0 || !frames[i - 1].isNowcast)
-              return (
-                <div key={f.time} className="flex items-end gap-0.5">
-                  {isFirstNowcast && (
-                    <span className="text-[8px] text-accent-primary font-bold leading-none mb-px mr-0.5">NOW</span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => { setIsPlaying(false); swapFrame(i) }}
-                    className={`text-[9px] font-mono transition-colors ${
-                      i === activeIdx
-                        ? 'text-accent-primary font-bold'
-                        : f.isNowcast
-                        ? 'text-sky-500/50'
-                        : 'text-text-muted/40'
-                    }`}
-                  >
-                    {hhmm(f.time)}
-                  </button>
-                </div>
-              )
-            })}
+            {frames.map((f, i) => (
+              <button
+                key={f.time}
+                type="button"
+                onClick={() => { setIsPlaying(false); swapFrame(i) }}
+                className={`text-[9px] font-mono transition-colors ${
+                  i === activeIdx ? 'text-accent-primary font-bold' : 'text-text-muted/40'
+                }`}
+              >
+                {hhmm(f.time)}
+              </button>
+            ))}
           </div>
 
           {/* Legend — classic meteorological radar scale */}
@@ -278,11 +246,9 @@ export function RadarMap({ lat, lng }: Props) {
           <div className="flex justify-between text-[8px] text-text-muted/50">
             <span>Drizzle</span><span>Moderate</span><span>Heavy</span><span>Severe</span>
           </div>
-          {!hasForecast && (
-            <p className="text-[10px] text-text-muted/60 text-center pt-1">
-              Live forecast tiles unavailable — future slots show last known observation. Updates every 10 min.
-            </p>
-          )}
+          <p className="text-[10px] text-text-muted/60 text-center pt-1">
+            Up to 3 hours of observed radar. Updates every 10 min.
+          </p>
         </div>
       )}
 

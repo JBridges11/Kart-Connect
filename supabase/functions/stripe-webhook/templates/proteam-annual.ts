@@ -70,16 +70,16 @@
       <p class="greeting">Hi <strong>{{first_name}}</strong>,<br /><br />You're now set up on the <strong>Pro Team Annual</strong> plan. Here's everything included in your subscription:</p>
       <div class="plan-badge-row">
         <span class="plan-badge">Pro Team — Active</span>
-        <span class="annual-tag">&#10003; Annual &nbsp;·&nbsp; 2 Months Free</span>
+        <span class="annual-tag">&#10003; Annual &nbsp;·&nbsp; Save 67%</span>
       </div>
-      <div class="plan-price">£479.99/year &nbsp;&middot;&nbsp; Up to 30 Drivers &nbsp;&middot;&nbsp; <strong>Saving 2 months vs monthly</strong></div>
+      <div class="plan-price">£199.99/year &nbsp;&middot;&nbsp; Up to 30 Drivers &nbsp;&middot;&nbsp; <strong>Saving 67% vs monthly</strong></div>
 
       <!-- Savings highlight -->
       <div class="savings-block">
         <div class="savings-icon">&#127881;</div>
         <div class="savings-text">
           <strong>You're saving with annual billing</strong>
-          <span>At £40.00/mo equivalent — 2 months free compared to paying monthly.</span>
+          <span>At £16.67/mo equivalent — save 67% vs monthly billing.</span>
         </div>
       </div>
 

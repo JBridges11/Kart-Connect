@@ -9,11 +9,8 @@ interface Props {
   setSFMode?: boolean
   onSetSF?: (lat: number, lon: number, headingDeg: number) => void
   pendingSF?: { lat: number; lon: number; headingDeg?: number } | null
-  /** Full-circuit reference GPS (e.g. middle laps from the raw session).
-   *  When supplied, the grey ribbon and racing-line clip use this instead of
-   *  sessions[0].points, giving complete track coverage even when the selected
-   *  lap only records part of the circuit. */
-  referencePoints?: { lat: number; lon: number }[]
+  ribbonSession?: ImportedGPSSession
+  sfPosition?: { lat: number; lon: number }
 }
 
 function computeBearingDeg(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -41,13 +38,12 @@ function fmtLap(s: number) {
 
 const CX = 40, CY_MARGIN = 56, CR = 22
 
-export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetSF, pendingSF, referencePoints }: Props) {
+export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetSF, pendingSF, ribbonSession, sfPosition }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef    = useRef<HTMLCanvasElement>(null)
   const vpRef        = useRef({ tx: 0, ty: 0, scale: 1, angle: 0 })
   const baseScaleRef = useRef(1)
   const worldRef     = useRef<Wp[][]>([])
-  const refWorldRef  = useRef<{ x: number; y: number }[]>([])
   const refLatLonRef = useRef<{ lat: number; lon: number } | null>(null)
   const drawRef      = useRef<(() => void) | null>(null)
   const hoverDistMRef    = useRef<number | null>(null)
@@ -56,6 +52,10 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
   useEffect(() => { setSFModeRef.current = setSFMode }, [setSFMode])
   const pendingSFRef = useRef<{ lat: number; lon: number } | null>(pendingSF ?? null)
   useEffect(() => { pendingSFRef.current = pendingSF ?? null; drawRef.current?.() }, [pendingSF])
+  const ribbonWorldRef  = useRef<Wp[]>([])
+  const sfPositionRef   = useRef<{ lat: number; lon: number } | null>(sfPosition ?? null)
+  useEffect(() => { sfPositionRef.current = sfPosition ?? null; drawRef.current?.() }, [sfPosition])
+  const halfWidthRef = useRef(6.0)   // metres — recomputed whenever sessions change
   const dragRef      = useRef<{
     isCompass: boolean
     sx: number; sy: number; stx: number; sty: number
@@ -67,7 +67,11 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
   const [cursor, setCursor]   = useState<'crosshair' | 'grab' | 'grabbing'>('crosshair')
 
   useEffect(() => {
-    if (!sessions.length) return
+    if (!sessions.length && !ribbonSession) {
+      worldRef.current = []
+      ribbonWorldRef.current = []
+      return
+    }
     // Don't reset the viewport when switching to full-track sessions for S/F placement —
     // only reset when the user genuinely changes their lap selection.
     if (!setSFModeRef.current) userHasZoomedRef.current = false
@@ -78,6 +82,8 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
 
     let sumLat = 0, sumLon = 0, cnt = 0
     for (const s of sessions) for (const p of s.points) { sumLat += p.lat; sumLon += p.lon; cnt++ }
+    if (ribbonSession) for (const p of ribbonSession.points) { sumLat += p.lat; sumLon += p.lon; cnt++ }
+    if (cnt === 0) return
     const rLat = sumLat / cnt, rLon = sumLon / cnt
     refLatLonRef.current = { lat: rLat, lon: rLon }
 
@@ -90,18 +96,47 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
         distM: (p.distanceM ?? 0) - startD,
       }))
     })
+    ribbonWorldRef.current = ribbonSession ? (() => {
+      const startD = ribbonSession.points[0]?.distanceM ?? 0
+      return ribbonSession.points.map(p => ({
+        ...toM(p.lat, p.lon, rLat, rLon),
+        timeS: p.timeS, speedKmh: p.speedKmh ?? null,
+        lat: p.lat, lon: p.lon,
+        distM: (p.distanceM ?? 0) - startD,
+      }))
+    })() : []
 
-    // Build world-space reference track for the grey ribbon and clip bounds.
-    // Uses referencePoints (full-circuit GPS from clean middle laps) when
-    // supplied, otherwise falls back to session 0's GPS.
-    if (referencePoints && referencePoints.length > 0) {
-      refWorldRef.current = referencePoints.map(p => toM(p.lat, p.lon, rLat, rLon))
-    } else {
-      refWorldRef.current = worldRef.current[0] ?? []
+    // Compute ribbon half-width so the track band always covers every session's GPS data.
+    // Uses squared distances for the inner loop to avoid a sqrt per comparison.
+    {
+      const rfRaw = ribbonWorldRef.current.length > 1 ? ribbonWorldRef.current : (worldRef.current[0] ?? [])
+      const rfStep = Math.max(1, Math.floor(rfRaw.length / 1000))
+      const rfPts = rfRaw.filter((_, i) => i % rfStep === 0)
+      let halfW = 5.0
+      if (rfPts.length > 1) {
+        for (const pts of worldRef.current) {
+          const sStep = Math.max(1, Math.floor(pts.length / 400))
+          for (let i = 0; i < pts.length; i += sStep) {
+            const p = pts[i]
+            let minD2 = Infinity
+            for (const rp of rfPts) {
+              const d2 = (p.x - rp.x) ** 2 + (p.y - rp.y) ** 2
+              if (d2 < minD2) minD2 = d2
+            }
+            const d = Math.sqrt(minD2)
+            if (d > halfW) halfW = d
+          }
+        }
+      }
+      halfWidthRef.current = Math.min(halfW + 0.5, 15)  // 0.5 m buffer; cap at 15 m to suppress noise
     }
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
     for (const pts of worldRef.current) for (const p of pts) {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
+    }
+    for (const p of ribbonWorldRef.current) {
       if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
       if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
     }
@@ -139,9 +174,9 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
       // full physical track width (which is unknowable from GPS data alone).
       // The racing lines drawn on top show exactly where each lap's GPS was
       // recorded — that is the accurate, honest data.
-      const HALF_WIDTH = 6.0   // m each side of the GPS centreline
+      const HALF_WIDTH = halfWidthRef.current
 
-      const refRaw = refWorldRef.current.length > 0 ? refWorldRef.current : (worldRef.current[0] ?? [])
+      const refRaw = ribbonWorldRef.current.length > 1 ? ribbonWorldRef.current : (worldRef.current[0] ?? [])
       if (refRaw?.length > 1) {
         const step = Math.max(1, Math.floor(refRaw.length / 2000))
 
@@ -197,33 +232,9 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
       }
 
       // ── Racing lines ─────────────────────────────────────────────────────────
-      // Thin (2.5 px) speed-colored line plotted at the exact GPS position.
-      // Because the ribbon is 10× wider than the line, the driver's position
-      // inside the track (inside apex, outside on entry etc.) is clearly visible.
-      //
-      // Clip all racing lines to the bounding box of session 0 (the reference
-      // track, which the grey ribbon also uses) + 100 m margin.  This prevents
-      // approach-road or departure-road GPS points — which lap-detection may not
-      // have stripped — from extending the trace outside the circuit area.
-      // Use refWorldRef (full-circuit reference) for the bounding-box clip.
-      // 25 m pad keeps wider driving lines while clipping approach/departure road
-      // GPS that is typically 50–200 m outside the circuit boundary.
-      const clipRef = refWorldRef.current.length > 0 ? refWorldRef.current : (worldRef.current[0] ?? [])
-      let clipMinX = Infinity, clipMaxX = -Infinity, clipMinY = Infinity, clipMaxY = -Infinity
-      for (const p of clipRef) {
-        if (p.x < clipMinX) clipMinX = p.x; if (p.x > clipMaxX) clipMaxX = p.x
-        if (p.y < clipMinY) clipMinY = p.y; if (p.y > clipMaxY) clipMaxY = p.y
-      }
-      const CLIP_PAD = 25  // metres outside reference bounding box to tolerate
-
       sessions.forEach((_s, si) => {
-        const raw = worldRef.current[si]
-        if (!raw?.length) return
-        const pts = raw.filter(p =>
-          p.x >= clipMinX - CLIP_PAD && p.x <= clipMaxX + CLIP_PAD &&
-          p.y >= clipMinY - CLIP_PAD && p.y <= clipMaxY + CLIP_PAD,
-        )
-        if (!pts.length) return
+        const pts = worldRef.current[si]
+        if (!pts?.length) return
         const step = Math.max(1, Math.floor(pts.length / 3000))
         const fp = pts.filter((_, i) => i % step === 0)
         const spds = fp.map(p => p.speedKmh ?? 0)
@@ -252,30 +263,46 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
       })
 
       // ── Single S/F crossbar ───────────────────────────────────────────────────
-      // Collect S/F positions from all sessions and draw ONE averaged marker so
-      // the bar doesn't appear twice when laps crossed at slightly different points.
       {
-        const sfWorldPts: { x: number; y: number; idx: number }[] = []
-        sessions.forEach((s, si) => {
-          const pts = worldRef.current[si]
-          if (!pts?.length) return
-          const ct = s.lapCrossingTimesS
-          if (!ct?.length) return
-          let sfPt = pts[0], minDt = Infinity
-          for (const p of pts) { const dt = Math.abs(p.timeS - ct[0]); if (dt < minDt) { minDt = dt; sfPt = p } }
-          sfWorldPts.push({ x: sfPt.x, y: sfPt.y, idx: pts.indexOf(sfPt) })
-        })
-        if (sfWorldPts.length) {
-          const avgX = sfWorldPts.reduce((s, p) => s + p.x, 0) / sfWorldPts.length
-          const avgY = sfWorldPts.reduce((s, p) => s + p.y, 0) / sfWorldPts.length
-          // Use session 0 tangent for bar orientation
-          const pts0 = worldRef.current[0]
-          const refIdx = sfWorldPts[0].idx
-          const pPrev = pts0[Math.max(0, refIdx - 2)], pNext = pts0[Math.min(pts0.length - 1, refIdx + 2)]
+        const ribbonOrRef = ribbonWorldRef.current.length > 1 ? ribbonWorldRef.current : (worldRef.current[0] ?? [])
+        let sfX: number | null = null, sfY: number | null = null, sfOrientIdx = 0
+
+        const fixedSF = sfPositionRef.current
+        if (fixedSF && refLatLonRef.current && ribbonOrRef.length > 1) {
+          // Fixed position from sfOverride — stable regardless of which laps are selected
+          const { lat: rLatInner, lon: rLonInner } = refLatLonRef.current
+          const { x: pvx, y: pvy } = toM(fixedSF.lat, fixedSF.lon, rLatInner, rLonInner)
+          let minD = Infinity
+          for (let i = 0; i < ribbonOrRef.length; i++) {
+            const d = Math.hypot(ribbonOrRef[i].x - pvx, ribbonOrRef[i].y - pvy)
+            if (d < minD) { minD = d; sfOrientIdx = i; sfX = ribbonOrRef[i].x; sfY = ribbonOrRef[i].y }
+          }
+        } else {
+          // Fall back: infer S/F from lap crossing times
+          const sfWorldPts: { x: number; y: number; idx: number }[] = []
+          sessions.forEach((s, si) => {
+            const pts = worldRef.current[si]
+            if (!pts?.length) return
+            const ct = s.lapCrossingTimesS
+            if (!ct?.length) return
+            let sfPt = pts[0], minDt = Infinity
+            for (const p of pts) { const dt = Math.abs(p.timeS - ct[0]); if (dt < minDt) { minDt = dt; sfPt = p } }
+            sfWorldPts.push({ x: sfPt.x, y: sfPt.y, idx: pts.indexOf(sfPt) })
+          })
+          if (sfWorldPts.length) {
+            sfX = sfWorldPts.reduce((s, p) => s + p.x, 0) / sfWorldPts.length
+            sfY = sfWorldPts.reduce((s, p) => s + p.y, 0) / sfWorldPts.length
+            sfOrientIdx = sfWorldPts[0].idx
+          }
+        }
+
+        if (sfX !== null && sfY !== null && ribbonOrRef.length > 1) {
+          const pPrev = ribbonOrRef[Math.max(0, sfOrientIdx - 2)]
+          const pNext  = ribbonOrRef[Math.min(ribbonOrRef.length - 1, sfOrientIdx + 2)]
           const [x0c, y0c] = toC(pPrev.x, pPrev.y), [x1c, y1c] = toC(pNext.x, pNext.y)
           const dx = x1c - x0c, dy = y1c - y0c, len = Math.sqrt(dx * dx + dy * dy) || 1
           const nx = -dy / len, ny = dx / len
-          const [sfx, sfy] = toC(avgX, avgY), BAR = 14
+          const [sfx, sfy] = toC(sfX, sfY), BAR = 14
           ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 8; ctx.lineCap = 'round'
           ctx.beginPath(); ctx.moveTo(sfx + nx * BAR, sfy + ny * BAR); ctx.lineTo(sfx - nx * BAR, sfy - ny * BAR); ctx.stroke()
           ctx.strokeStyle = 'white'; ctx.lineWidth = 6
@@ -292,16 +319,16 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
       // ── Pending S/F preview (amber bar shown before Save is clicked) ─────────
       {
         const pSF = pendingSFRef.current
-        const pts0 = worldRef.current[0]
-        if (pSF && refLatLonRef.current && pts0?.length > 1) {
+        const ribbonOrRef0 = ribbonWorldRef.current.length > 1 ? ribbonWorldRef.current : (worldRef.current[0] ?? [])
+        if (pSF && refLatLonRef.current && ribbonOrRef0.length > 1) {
           const { lat: rLat, lon: rLon } = refLatLonRef.current
           const { x: pvx, y: pvy } = toM(pSF.lat, pSF.lon, rLat, rLon)
           let nearestIdx = 0, minD = Infinity
-          for (let i = 0; i < pts0.length; i++) {
-            const d = Math.hypot(pts0[i].x - pvx, pts0[i].y - pvy)
+          for (let i = 0; i < ribbonOrRef0.length; i++) {
+            const d = Math.hypot(ribbonOrRef0[i].x - pvx, ribbonOrRef0[i].y - pvy)
             if (d < minD) { minD = d; nearestIdx = i }
           }
-          const pPrev = pts0[Math.max(0, nearestIdx - 2)], pNext = pts0[Math.min(pts0.length - 1, nearestIdx + 2)]
+          const pPrev = ribbonOrRef0[Math.max(0, nearestIdx - 2)], pNext = ribbonOrRef0[Math.min(ribbonOrRef0.length - 1, nearestIdx + 2)]
           const [x0c, y0c] = toC(pPrev.x, pPrev.y), [x1c, y1c] = toC(pNext.x, pNext.y)
           const dx = x1c - x0c, dy = y1c - y0c, len = Math.sqrt(dx * dx + dy * dy) || 1
           const nx = -dy / len, ny = dx / len
@@ -391,7 +418,7 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
     ro.observe(container)
     resize()
     return () => ro.disconnect()
-  }, [sessions, colors, referencePoints])
+  }, [sessions, colors, ribbonSession])
 
   // Sync hover distance from speed trace → redraw track cursor
   useEffect(() => {
@@ -441,11 +468,23 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
       const rx = (mx - tx) / scale, ry = (my - ty) / scale
       const wx = rx * cos - ry * sin, wy = rx * sin + ry * cos
       let nearest: Wp | null = null, nearestPts: Wp[] = [], nearestIdx = 0, minD = Infinity
-      for (const pts of worldRef.current) {
+      let nearestFast: Wp | null = null, nearestFastPts: Wp[] = [], nearestFastIdx = 0, minDFast = Infinity
+      // In SF-placement mode sessions is empty; fall back to the ribbon GPS path
+      const sfSearchSources = worldRef.current.length > 0
+        ? worldRef.current
+        : (ribbonWorldRef.current.length > 0 ? [ribbonWorldRef.current] : [])
+      for (const pts of sfSearchSources) {
         for (let i = 0; i < pts.length; i++) {
           const d = Math.hypot(pts[i].x - wx, pts[i].y - wy)
           if (d < minD) { minD = d; nearest = pts[i]; nearestPts = pts; nearestIdx = i }
+          if ((pts[i].speedKmh ?? 0) >= 30 && d < minDFast) {
+            minDFast = d; nearestFast = pts[i]; nearestFastPts = pts; nearestFastIdx = i
+          }
         }
+      }
+      // Prefer a racing-speed GPS point — avoids snapping to slow approach/departure roads
+      if (nearestFast && minDFast <= minD * 2) {
+        nearest = nearestFast; nearestPts = nearestFastPts; nearestIdx = nearestFastIdx
       }
       if (nearest) {
         const pPrev = nearestPts[Math.max(0, nearestIdx - 3)]
@@ -517,6 +556,10 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
     const W = canvas.width / dpr, H = canvas.height / dpr
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
     for (const pts of worldRef.current) for (const p of pts) {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
+    }
+    for (const p of ribbonWorldRef.current) {
       if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
       if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
     }

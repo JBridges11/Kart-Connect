@@ -71,7 +71,7 @@ export function Input({
       {label && (
         <label
           htmlFor={inputId}
-          className="font-heading text-xs uppercase tracking-wider text-text-muted"
+          className="font-heading text-xs font-bold uppercase tracking-wider text-text-muted"
         >
           {label}
         </label>

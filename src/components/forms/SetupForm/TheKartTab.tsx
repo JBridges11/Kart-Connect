@@ -6,7 +6,7 @@ import { useKarts } from '@/hooks/useKarts'
 import type { Kart } from '@/types'
 
 export function TheKartTab() {
-  const { setup, onChange, readOnly, engines } = useSetupForm()
+  const { setup, onChange, readOnly, hideIdentifiers, engines } = useSetupForm()
   const { data: karts } = useKarts()
   const [pickerOpen, setPickerOpen] = useState(false)
 
@@ -24,8 +24,8 @@ export function TheKartTab() {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-5">
 
-      {/* Driver & Kart Identity */}
-      <div className="md:col-span-2 pb-4 border-b border-border-color">
+      {/* Driver & Kart Identity — hidden in QR/guest mode where identity is already known */}
+      {!hideIdentifiers && <div className="md:col-span-2 pb-4 border-b border-border-color">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-heading text-xs uppercase tracking-wider text-text-muted">Driver &amp; Kart</h3>
           {!readOnly && (
@@ -142,7 +142,7 @@ export function TheKartTab() {
             historyKey="engine_number"
           />
         </div>
-      </div>
+      </div>}
 
       <div className="md:col-span-2">
         <SegmentedControl

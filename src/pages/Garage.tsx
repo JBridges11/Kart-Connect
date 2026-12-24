@@ -271,9 +271,10 @@ export function GaragePage() {
       setSaving(false)
       return
     }
-    // Only stamp the cooldown timestamp when a limit-swap deletion occurs
+    // Only stamp the cooldown timestamp when a limit-swap deletion occurs.
+    // Uses an RPC so the client never needs write access to the subscriptions table.
     if (atLimit) {
-      await supabase.from('subscriptions').update({ last_kart_deleted_at: new Date().toISOString() }).eq('user_id', user!.id)
+      await supabase.rpc('stamp_kart_deleted_cooldown')
     }
     await Promise.all([refetch(), refetchSub()])
     setSelected(null)

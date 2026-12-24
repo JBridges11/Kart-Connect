@@ -7,8 +7,6 @@ import {
 import { PageWrapper } from '@/components/layout/PageWrapper'
 import {
   parseOCDBinary,
-  // detectLapsFromGps, // kept for future SF override re-enable
-  trimLapToCircuit,
   type ImportedDataSession,
   type ImportedGPSSession,
   type GpsPoint,
@@ -17,12 +15,12 @@ import {
   BRAND_LABELS,
 } from '@/lib/dataLoggerImport'
 import { parseXrkBinary, parseXrzBinary } from '@/lib/parseXrk'
-import { supabase } from '@/lib/supabase'
 import { TrackMapCanvas } from '@/components/TrackMapCanvas'
 import { ComparisonPlayer } from '@/components/data/ComparisonPlayer'
 import type { GoproExtract } from '@/lib/gopro/extractGPMF'
 import { SessionPicker } from '@/components/data/SessionPicker'
 import { useAuth } from '@/contexts/AuthContext'
+import { useSubscription } from '@/hooks/useSubscription'
 import { useKarts } from '@/hooks/useKarts'
 import type { Kart } from '@/types'
 import kartTracksRaw from '@/data/kartTracks.json'
@@ -32,7 +30,7 @@ import kartTracksRaw from '@/data/kartTracks.json'
 const SESSION_COLORS = ['#EF4444', '#3B82F6', '#F97316', '#22C55E']
 
 type AnySession = { type: 'lap'; session: ImportedDataSession } | { type: 'gps'; session: ImportedGPSSession }
-type Tab = 'laps' | 'analysis' | 'sectors' | 'export'
+type Tab = 'laps' | 'track' | 'analysis' | 'sectors' | 'export'
 export type CameraType = 'gopro' | 'dji'
 
 export interface DriverSlot {
@@ -111,12 +109,52 @@ function slotBrand(slot: DriverSlot): DataLoggerBrand | null {
 
 function slotLapCount(slot: DriverSlot): number {
   if (!slot.session) return 0
-  return slot.session.type === 'lap'
-    ? slot.session.session.laps.length
-    : Math.max(1, slot.session.session.lapGroups.length)
+  if (slot.session.type === 'lap') return slot.session.session.laps.length
+  const sess = slot.session.session
+  // Prefer crossing-time count (matches what buildLapRows actually produces)
+  if (sess.lapCrossingTimesS && sess.lapCrossingTimesS.length >= 2) return sess.lapCrossingTimesS.length - 1
+  return sess.lapGroups.length
 }
 
-function buildLapRows(slots: DriverSlot[]): LapRow[] {
+// Standalone so buildLapRows (outside the React component) can call it.
+function computeTrackKey(points: GpsPoint[]): string {
+  if (!points.length) return 'unknown'
+  const lat = points.reduce((s, p) => s + p.lat, 0) / points.length
+  const lon = points.reduce((s, p) => s + p.lon, 0) / points.length
+  return `${lat.toFixed(3)}_${lon.toFixed(3)}`
+}
+
+// Exact match first, then nearest stored centroid within 500 m.
+// Two sessions at the same track can have centroids offset by more than the
+// toFixed(3) bucket (~55 m) if one session has a different number of laps or
+// includes pit lane data, so we fall back to a proximity scan.
+function findSfOverride(
+  sfOverrides: Record<string, { lat: number; lon: number; headingDeg?: number }>,
+  points: GpsPoint[]
+): { lat: number; lon: number; headingDeg?: number } | undefined {
+  if (!points.length) return undefined
+  const trackKey = computeTrackKey(points)
+  if (sfOverrides[trackKey]) return sfOverrides[trackKey]
+  const centLat = points.reduce((s, p) => s + p.lat, 0) / points.length
+  const centLon = points.reduce((s, p) => s + p.lon, 0) / points.length
+  let best: { lat: number; lon: number; headingDeg?: number } | undefined
+  let bestDist = 500
+  for (const [key, ovr] of Object.entries(sfOverrides)) {
+    const parts = key.split('_')
+    if (parts.length !== 2) continue
+    const keyLat = parseFloat(parts[0])
+    const keyLon = parseFloat(parts[1])
+    if (isNaN(keyLat) || isNaN(keyLon)) continue
+    const d = haversineM(centLat, centLon, keyLat, keyLon)
+    if (d < bestDist) { bestDist = d; best = ovr }
+  }
+  return best
+}
+
+function buildLapRows(
+  slots: DriverSlot[],
+  sfOverrides?: Record<string, { lat: number; lon: number; headingDeg?: number }>
+): LapRow[] {
   const rows: LapRow[] = []
   const sessions = slots.map(s => s.session).filter(Boolean) as AnySession[]
   sessions.forEach((s, idx) => {
@@ -132,34 +170,160 @@ function buildLapRows(slots: DriverSlot[]): LapRow[] {
       }
     } else {
       const gps = s.session
-      const groups = gps.lapGroups.length > 0 ? gps.lapGroups : [gps.points]
       const ct = gps.lapCrossingTimesS
-      groups.forEach((group, gi) => {
-        if (group.length < 2) return
-        // Use interpolated S/F crossing times when available (sub-sample precision).
-        // Fall back to GPS point timestamps (10 Hz = 100 ms resolution) otherwise.
-        const lapTimeMs = ct && ct.length > gi + 1
-          ? Math.round((ct[gi + 1] - ct[gi]) * 1000)
-          : Math.round((group[group.length - 1].timeS - group[0].timeS) * 1000)
-        if (lapTimeMs < 5000 || lapTimeMs > 600000) return
-        const speeds  = group.map(p => p.speedKmh).filter((v): v is number => v != null)
-        const rpms    = group.map(p => p.rpm).filter((v): v is number => v != null)
-        const waters  = group.map(p => p.waterTempC).filter((v): v is number => v != null)
-        const exhausts = group.map(p => p.exhaustTempC).filter((v): v is number => v != null)
-        rows.push({
-          sessionIdx: idx, driverLabel: gps.driverLabel, brand: gps.brand,
-          lapNumber: gi + 1, lapTimeMs,
-          maxSpeedKmh: speeds.length ? Math.max(...speeds) : null,
-          avgSpeedKmh: speeds.length ? speeds.reduce((a, b) => a + b) / speeds.length : null,
-          maxRpm: rpms.length ? Math.max(...rpms) : null,
-          waterTempC:  waters.length  ? waters.reduce((a, b) => a + b)  / waters.length  : null,
-          exhaustTempC: exhausts.length ? Math.max(...exhausts) : null,
-          points: group,
-        })
-      })
+
+      if (ct && ct.length >= 2) {
+        // Build laps directly from S/F crossing times — every lap guaranteed to start
+        // AND end at the S/F line.  lapGroups can include partial circuits at session
+        // start/end (kart mid-circuit when GPS started, or GPS still running after the
+        // final crossing); crossing-time pairs avoid those edge groups entirely.
+        for (let i = 0; i < ct.length - 1; i++) {
+          const t0 = ct[i], t1 = ct[i + 1]
+          const lapTimeMs = Math.round((t1 - t0) * 1000)
+          if (lapTimeMs < 5000 || lapTimeMs > 600000) continue
+          const pts = gps.points.filter(p => p.timeS >= t0 && p.timeS <= t1)
+          if (pts.length < 2) continue
+
+          // Definitive rule: a lap must start AND end at the S/F line.
+          // When an S/F override exists for this track, findSFCrossings already
+          // verified every crossing is within MAX_LATERAL_M of the placed marker, so
+          // the lap groups it produced are genuinely S/F-to-S/F.  No further endpoint
+          // check is needed here — adding one rejects valid laps whose first/last GPS
+          // sample falls slightly past the line (common at 1 Hz GPS rates).
+          // Without an override, fall back to the original partial-circuit guard:
+          // start and end must be within 200 m of each other.
+          if (sfOverrides) {
+            const sfOvr = findSfOverride(sfOverrides, gps.points)
+            if (!sfOvr) {
+              const p0 = pts[0], pN = pts[pts.length - 1]
+              const dLat = (p0.lat - pN.lat) * 111000
+              const dLon = (p0.lon - pN.lon) * (111000 * Math.cos(p0.lat * Math.PI / 180))
+              if (dLat * dLat + dLon * dLon > 200 * 200) continue
+            }
+            // sfOvr present: crossings already validated — no endpoint check
+          } else {
+            const p0 = pts[0], pN = pts[pts.length - 1]
+            const dLat = (p0.lat - pN.lat) * 111000
+            const dLon = (p0.lon - pN.lon) * (111000 * Math.cos(p0.lat * Math.PI / 180))
+            if (dLat * dLat + dLon * dLon > 200 * 200) continue
+          }
+
+          const speeds   = pts.map(p => p.speedKmh).filter((v): v is number => v != null)
+          const rpms     = pts.map(p => p.rpm).filter((v): v is number => v != null)
+          const waters   = pts.map(p => p.waterTempC).filter((v): v is number => v != null)
+          const exhausts = pts.map(p => p.exhaustTempC).filter((v): v is number => v != null)
+          rows.push({
+            sessionIdx: idx, driverLabel: gps.driverLabel, brand: gps.brand,
+            lapNumber: i + 1, lapTimeMs,
+            maxSpeedKmh: speeds.length ? Math.max(...speeds) : null,
+            avgSpeedKmh: speeds.length ? speeds.reduce((a, b) => a + b) / speeds.length : null,
+            maxRpm: rpms.length ? Math.max(...rpms) : null,
+            waterTempC:  waters.length  ? waters.reduce((a, b) => a + b)  / waters.length  : null,
+            exhaustTempC: exhausts.length ? Math.max(...exhausts) : null,
+            points: pts,
+          })
+        }
+      } else {
+        // No S/F crossing times — user hasn't placed the S/F marker yet.
+        // Don't guess laps from raw GPS data; the Laps tab will prompt the user.
+      }
     }
   })
   return rows
+}
+
+// Exclude in-laps, out-laps, partial laps, and laps too slow to be useful for analysis.
+// Rule 0 — GPS distance (GPS laps only): a partial-circuit lap (e.g. the first lap when
+//   the kart started mid-circuit, or an in-lap that pits before crossing the S/F) covers
+//   significantly less GPS distance than a full racing lap.  Any lap whose GPS distance is
+//   below 60 % of the median is excluded.  This runs BEFORE the time filter so a fast
+//   partial lap cannot drag the time floor down and cause all full laps to be excluded.
+// Rule 1 — speed pattern: if the first or last 30 % of a lap contains > 12 s of
+//   continuous rolling at pit-lane speed (non-zero but < 30 km/h), it entered or
+//   exited the pits.  A spin on circuit produces a brief zero-speed stop, not a
+//   sustained slow roll, so it isn't caught by this rule.
+// Rule 2 — hard cap: laps more than 50 % slower than the fastest surviving lap are
+//   excluded (heavy spin / incident laps — not useful for comparison).
+type ExcludedLap = { lap: LapRow; reason: string }
+type FilterResult = { laps: LapRow[]; excluded: ExcludedLap[] }
+
+function filterPitLaps(laps: LapRow[]): FilterResult {
+  if (laps.length < 2) return { laps, excluded: [] }
+
+  const excluded: ExcludedLap[] = []
+
+  // Rule 0 — GPS completeness (partial circuit: in-lap, out-lap, or recording started mid-track)
+  let working: LapRow[] = laps
+  const gpsLaps = laps.filter(l => l.points.length > 1)
+  if (gpsLaps.length >= 2) {
+    const sortedPts = [...gpsLaps].map(l => l.points.length).sort((a, b) => a - b)
+    const medPts = sortedPts[Math.floor(sortedPts.length / 2)]
+    const maxPts = sortedPts[sortedPts.length - 1]
+    const refPts = maxPts > medPts * 1.5 ? medPts : maxPts
+
+    const rawDists = gpsLaps.map(l => l.points[l.points.length - 1].distanceM - l.points[0].distanceM)
+    const sortedDists = [...rawDists].sort((a, b) => a - b)
+    const medDist = sortedDists[Math.floor(sortedDists.length / 2)]
+    const maxDist = sortedDists[sortedDists.length - 1]
+    const refDist = maxDist > medDist * 1.5 ? medDist : maxDist
+    const useDistFilter = maxDist > 100
+
+    const minPts  = refPts  * 0.6
+    const minDist = refDist * 0.6
+
+    const filtered: LapRow[] = []
+    for (const l of laps) {
+      if (l.points.length <= 1) { filtered.push(l); continue }
+      if (l.points.length < minPts) { excluded.push({ lap: l, reason: 'Partial lap (in-lap or out-lap)' }); continue }
+      if (useDistFilter) {
+        const d = l.points[l.points.length - 1].distanceM - l.points[0].distanceM
+        if (d < minDist) { excluded.push({ lap: l, reason: 'Partial lap (in-lap or out-lap)' }); continue }
+      }
+      filtered.push(l)
+    }
+    if (filtered.length > 0) working = filtered
+  }
+
+  if (working.length < 2) return { laps: working, excluded }
+
+  // Rule 2 — time hard cap
+  const minTime = Math.min(...working.map(l => l.lapTimeMs))
+
+  const hasPitRoll = (pts: GpsPoint[], lapDur: number, startT: number, fromFrac: number, toFrac: number): boolean => {
+    let rollStart: number | null = null
+    for (const pt of pts) {
+      const t = pt.timeS
+      if (t < startT + lapDur * fromFrac || t > startT + lapDur * toFrac) continue
+      const spd = pt.speedKmh ?? 999
+      if (spd > 0 && spd < 30) {
+        if (rollStart === null) rollStart = t
+        else if (t - rollStart >= 12) return true
+      } else {
+        rollStart = null
+      }
+    }
+    return false
+  }
+
+  const kept: LapRow[] = []
+  for (const lap of working) {
+    if (lap.lapTimeMs > minTime * 1.5) {
+      excluded.push({ lap, reason: 'Too slow — possible spin or incident' })
+      continue
+    }
+    const pts = lap.points
+    const hasSpeed = pts.some(p => (p.speedKmh ?? 0) > 0)
+    if (!hasSpeed || pts.length < 20) { kept.push(lap); continue }
+    const lapDur = pts[pts.length - 1].timeS - pts[0].timeS
+    const startT = pts[0].timeS
+    if (hasPitRoll(pts, lapDur, startT, 0, 0.3) || hasPitRoll(pts, lapDur, startT, 0.7, 1.0)) {
+      excluded.push({ lap, reason: 'Pit lane entry or exit detected' })
+      continue
+    }
+    kept.push(lap)
+  }
+
+  return { laps: kept, excluded }
 }
 
 function buildSectorRows(laps: LapRow[]): SectorRow[] {
@@ -510,6 +674,7 @@ const ALL_CHANNELS = [
   { id: 'latG',     label: 'Lateral G',  get: (p: GpsPoint) => p.lateralG,     yStep: (_m: number) => 0.5,                            roundMax: (m: number) => Math.ceil(m * 2) / 2 || 1, symmetric: true,  note: '' },
   { id: 'lonG',     label: 'Long. G',    get: (p: GpsPoint) => p.longitudinalG, yStep: (_m: number) => 0.5,                            roundMax: (m: number) => Math.ceil(m * 2) / 2 || 1, symmetric: true,  note: '' },
   { id: 'delta',    label: 'Δ Time (s)', get: (_p: GpsPoint) => null,          yStep: (_m: number) => 0.5,                            roundMax: (m: number) => m,                          symmetric: false, note: 'Select 2+ laps to see time delta' },
+  { id: 'elapsed',  label: 'Elapsed (s)',get: (_p: GpsPoint) => null,          yStep: (m: number) => m > 60 ? 10 : 5,                 roundMax: (m: number) => Math.ceil(m / 5) * 5,       symmetric: false, note: 'Time elapsed from lap start at each distance' },
   { id: 'waterTemp',label: 'Water °C',   get: (p: GpsPoint) => p.waterTempC,   yStep: (m: number) => m > 80 ? 20 : 10,                roundMax: (m: number) => Math.ceil(m / 10) * 10,    symmetric: false, note: '' },
   { id: 'egt',      label: 'EGT °C',     get: (p: GpsPoint) => p.exhaustTempC, yStep: (m: number) => m > 400 ? 100 : 50,              roundMax: (m: number) => Math.ceil(m / 50) * 50,    symmetric: false, note: '' },
 ]
@@ -578,6 +743,7 @@ function SpeedTraceCanvas({ laps, colors, height = 440, fillHeight, enabledChann
     const activeChannels = sortedChannels.filter(ch => {
       if (enabledChannelIds && !enabledChannelIds.includes(ch.id)) return false
       if (ch.id === 'delta') return gpsLaps.length >= 2
+      if (ch.id === 'elapsed') return gpsLaps.length >= 1
       return gpsLaps.some(l => l.points.some(p => { const v = ch.get(p); return v != null && v !== 0 }))
     })
     if (!activeChannels.length) return
@@ -631,6 +797,15 @@ function SpeedTraceCanvas({ laps, colors, height = 440, fillHeight, enabledChann
         const rounded = Math.ceil(absMax * 4) / 4
         const yStep = rounded > 1 ? 0.5 : 0.25
         return { id: 'delta', label: 'Δ Time (s)', top, height: chH, minVal: -rounded, maxVal: rounded, yStep, get: () => null }
+      }
+      if (ch.id === 'elapsed') {
+        const maxDuration = Math.max(...gpsLaps.map(l => {
+          const pts = l.points
+          return pts.length > 1 ? pts[pts.length - 1].timeS - pts[0].timeS : 0
+        }), 10)
+        const rounded = Math.ceil(maxDuration / 5) * 5
+        const yStep = rounded > 60 ? 10 : 5
+        return { id: 'elapsed', label: 'Elapsed (s)', top, height: chH, minVal: 0, maxVal: rounded, yStep, get: () => null }
       }
       const allVals = gpsLaps.flatMap(l => l.points.map(p => ch.get(p))).filter((v): v is number => v != null)
       const rawMin = allVals.length ? Math.min(...allVals) : 0
@@ -687,6 +862,22 @@ function SpeedTraceCanvas({ laps, colors, height = 440, fillHeight, enabledChann
           ctx.beginPath(); ctx.moveTo(padL, toY(0)); ctx.lineTo(padL + pw, toY(0)); ctx.stroke()
           ctx.setLineDash([]); ctx.globalAlpha = 1
         }
+      } else if (ch.id === 'elapsed') {
+        gpsLaps.forEach((lap, li) => {
+          const color = colors[li] ?? '#999'
+          const lapStartT = lap.points[0].timeS
+          const lapStartD = lap.points[0].distanceM
+          ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.globalAlpha = 0.9; ctx.beginPath()
+          let first = true
+          for (const p of lap.points) {
+            const elapsed = p.timeS - lapStartT
+            const d = p.distanceM - lapStartD
+            const x = dx(d)
+            const y = toY(Math.min(Math.max(elapsed, minVal), maxVal))
+            if (first) { ctx.moveTo(x, y); first = false } else ctx.lineTo(x, y)
+          }
+          ctx.stroke(); ctx.globalAlpha = 1
+        })
       } else {
         gpsLaps.forEach((lap, li) => {
           const color = colors[li] ?? '#999'
@@ -1240,6 +1431,7 @@ function haversineM(lat1: number, lon1: number, lat2: number, lon2: number): num
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+
 function nearestKartTrack(lat: number, lon: number, maxDistM = 2000): KartTrack | null {
   let best: KartTrack | null = null
   let bestDist = maxDistM
@@ -1474,6 +1666,9 @@ interface DriverPanelProps {
   onUpdate: (fn: (prev: DriverSlot) => DriverSlot) => void
   userId: string | null
   karts: Kart[]
+  onGPSLoaded?: (points: GpsPoint[]) => void
+  effectiveSession?: ImportedGPSSession
+  canUseVideo: boolean
 }
 
 type ParseStep = 'reading' | 'channels' | 'laps' | 'finishing'
@@ -1582,7 +1777,7 @@ function RevealCard({ ps, onDone }: { ps: { phase: 'reveal'; filename: string; r
   )
 }
 
-function DriverPanel({ slot, idx, onUpdate, userId, karts }: DriverPanelProps) {
+function DriverPanel({ slot, idx, onUpdate, userId, karts, onGPSLoaded, effectiveSession, canUseVideo }: DriverPanelProps) {
   const color = DRIVER_COLORS[idx]
   const label = DRIVER_LABELS[idx]
   const [csvDragging, setCsvDragging] = useState(false)
@@ -1641,9 +1836,13 @@ function DriverPanel({ slot, idx, onUpdate, userId, karts }: DriverPanelProps) {
     } else if (result.type === 'lap') {
       onUpdate(p => ({ ...p, session: { type: 'lap', session: result.session }, csvError: null }))
     } else {
-      onUpdate(p => ({ ...p, session: { type: 'gps', session: result.session }, csvError: null }))
+      // Keep lapCrossingTimesS from the parser (OCD embedded S/F mark or auto-detection).
+      // Strip only lapGroups (they duplicate GPS points and bloat storage); they're rebuilt by applySlotSF.
+      const gpsSession = { ...result.session, lapGroups: [] }
+      onUpdate(p => ({ ...p, session: { type: 'gps', session: gpsSession }, csvError: null }))
+      onGPSLoaded?.(result.session.points)
     }
-  }, [onUpdate])
+  }, [onUpdate, onGPSLoaded])
 
   async function handleCsvFiles(files: FileList | null) {
     if (!files?.length) return
@@ -1791,7 +1990,7 @@ function DriverPanel({ slot, idx, onUpdate, userId, karts }: DriverPanelProps) {
             </div>
             {slot.session.type === 'gps' && (
               <GpsImportDiagnostics
-                session={slot.session.session}
+                session={effectiveSession ?? slot.session.session}
                 onFlipChannels={() => {
                   // Invert the cached channel order so the next import uses the opposite swap
                   const cur = localStorage.getItem('kc_ocd_swap_v2')
@@ -1850,14 +2049,22 @@ function DriverPanel({ slot, idx, onUpdate, userId, karts }: DriverPanelProps) {
         )}
       </div>
 
-      {/* ── Video section — Coming Soon ── */}
+      {/* ── Video section ── */}
       <div>
         <p className="text-[10px] font-heading font-semibold text-text-muted uppercase tracking-wider mb-2">Video Footage</p>
-        <div className="border border-dashed border-border-color rounded-card p-4 text-center opacity-50 select-none">
-          <Video size={16} className="mx-auto mb-1.5 text-text-muted" />
-          <p className="text-xs font-bold text-text-muted">Video Analysis</p>
-          <p className="text-[10px] text-text-muted mt-0.5">Coming soon</p>
-        </div>
+        {canUseVideo ? (
+          <div className="border border-dashed border-border-color rounded-card p-4 text-center opacity-50 select-none">
+            <Video size={16} className="mx-auto mb-1.5 text-text-muted" />
+            <p className="text-xs font-bold text-text-muted">Video Analysis</p>
+            <p className="text-[10px] text-text-muted mt-0.5">Coming soon</p>
+          </div>
+        ) : (
+          <div className="border border-dashed border-border-color rounded-card p-4 text-center opacity-50 select-none">
+            <Video size={16} className="mx-auto mb-1.5 text-text-muted" />
+            <p className="text-xs font-bold text-text-muted">Video Analysis</p>
+            <p className="text-[10px] text-text-muted mt-0.5">Pro Team only</p>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -1873,7 +2080,12 @@ const PARSE_VERSION = 12
 function persistSlot(key: string, slot: DriverSlot) {
   try {
     if (!slot.session) { localStorage.removeItem(key); return }
-    localStorage.setItem(key, JSON.stringify({ v: PARSE_VERSION, session: slot.session, driverName: slot.driverName }))
+    // Strip lapGroups from GPS sessions — these duplicate all GPS points and double storage size.
+    // Keep lapCrossingTimesS (just an array of timestamps, tiny) so detected laps survive navigation.
+    const session: AnySession = slot.session.type === 'gps'
+      ? { type: 'gps', session: { ...slot.session.session, lapGroups: [] } }
+      : slot.session
+    localStorage.setItem(key, JSON.stringify({ v: PARSE_VERSION, session, driverName: slot.driverName }))
   } catch { /* storage full — silently skip */ }
 }
 
@@ -1883,6 +2095,8 @@ function restoreSlot(key: string): { session: AnySession; driverName: string | n
     if (!raw) return null
     const parsed = JSON.parse(raw) as { v?: number; session: AnySession; driverName: string | null }
     if (parsed.v !== PARSE_VERSION) { localStorage.removeItem(key); return null }
+    // GPS sessions are stored with empty lapGroups — lap detection runs via applySlotSF once the user
+    // has placed their S/F line (sfOverrides[trackKey] exists). No auto-detection fallback here.
     return parsed
   } catch { return null }
 }
@@ -1891,9 +2105,32 @@ function restoreSlot(key: string): { session: AnySession; driverName: string | n
 
 export function DataComparisonPage() {
   const { user } = useAuth()
+  const { tier } = useSubscription()
   const { data: karts } = useKarts()
-  const [slotA, setSlotA] = useState<DriverSlot>(emptySlot)
-  const [slotB, setSlotB] = useState<DriverSlot>(emptySlot)
+
+  if (tier === 'privateer') {
+    return (
+      <PageWrapper title="Data Logger">
+        <div className="flex flex-col items-center justify-center h-full gap-4 p-8 text-center">
+          <BarChart2 size={48} className="text-text-muted opacity-40" />
+          <h2 className="font-heading text-xl font-bold text-text-primary uppercase tracking-wide">
+            Data Logger
+          </h2>
+          <p className="text-text-muted text-sm max-w-sm">
+            The Data Logger is available on Team and Pro Team plans. Upgrade your subscription to analyse lap data from AiM, Unipro, Alfano and GoPro.
+          </p>
+        </div>
+      </PageWrapper>
+    )
+  }
+  const [slotA, setSlotA] = useState<DriverSlot>(() => {
+    const r = restoreSlot(PERSIST_KEY_A)
+    return r ? { ...emptySlot(), session: r.session, driverName: r.driverName } : emptySlot()
+  })
+  const [slotB, setSlotB] = useState<DriverSlot>(() => {
+    const r = restoreSlot(PERSIST_KEY_B)
+    return r ? { ...emptySlot(), session: r.session, driverName: r.driverName } : emptySlot()
+  })
   const [tab, setTab] = useState<Tab>('laps')
   const [selectedLaps, setSelectedLaps] = useState<LapRow[]>([])
   const [traceMode, setTraceMode] = useState<'overlay' | 'separate'>('overlay')
@@ -1902,7 +2139,7 @@ export function DataComparisonPage() {
 
   const [trackName, setTrackName] = useState('')
   const [hoverDistM, setHoverDistM] = useState<number | null>(null)
-  const [enabledChannels, setEnabledChannels] = useState<Set<string>>(() => new Set(['speed', 'rpm', 'latG', 'lonG', 'waterTemp', 'egt', 'delta']))
+  const [enabledChannels, setEnabledChannels] = useState<Set<string>>(() => new Set(['speed', 'rpm', 'latG', 'lonG', 'waterTemp', 'egt', 'delta', 'elapsed']))
   const [channelOrder, setChannelOrder] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('kc_channel_order')
@@ -1923,7 +2160,7 @@ export function DataComparisonPage() {
   const [lapColors, setLapColors] = useState<Record<string, string>>({})
   const [pendingLap, setPendingLap] = useState<{ lap: LapRow; x: number; y: number } | null>(null)
   const [sfOverrides, setSfOverrides] = useState<Record<string, { lat: number; lon: number; headingDeg?: number }>>(() => {
-    try { return JSON.parse(localStorage.getItem('kc_sf_overrides_v3') ?? '{}') } catch { return {} }
+    try { return JSON.parse(localStorage.getItem('kc_sf_overrides_v4') ?? '{}') } catch { return {} }
   })
 
   function handleDividerMouseDown(e: React.MouseEvent) {
@@ -1940,44 +2177,8 @@ export function DataComparisonPage() {
     window.addEventListener('mouseup', onUp)
   }
 
-  // Stable track key from GPS centroid — same track always gets the same key regardless of filename.
-  function computeTrackKey(points: GpsPoint[]): string {
-    if (!points.length) return 'unknown'
-    const lat = points.reduce((s, p) => s + p.lat, 0) / points.length
-    const lon = points.reduce((s, p) => s + p.lon, 0) / points.length
-    return `${lat.toFixed(3)}_${lon.toFixed(3)}`
-  }
 
-  // Restore persisted sessions on first mount
-  useEffect(() => {
-    const a = restoreSlot(PERSIST_KEY_A)
-    if (a) setSlotA(s => ({ ...s, session: a.session, driverName: a.driverName }))
-    const b = restoreSlot(PERSIST_KEY_B)
-    if (b) setSlotB(s => ({ ...s, session: b.session, driverName: b.driverName }))
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load saved S/F positions from Supabase on sign-in.
-  // v3 migration: wipe any stale rows written before the track-key schema was stable.
-  useEffect(() => {
-    if (!user) return
-    const MIGRATED_KEY = 'kc_sf_v3_migrated'
-    if (!localStorage.getItem(MIGRATED_KEY)) {
-      // One-time wipe of old Supabase S/F rows so stale overrides don't resurface.
-      void supabase.from('track_sf_positions').delete().eq('user_id', user.id).then(() => {
-        localStorage.setItem(MIGRATED_KEY, '1')
-      })
-      return
-    }
-    void supabase
-      .from('track_sf_positions')
-      .select('track_key, sf_lat, sf_lon')
-      .then(({ data }) => {
-        if (!data?.length) return
-        const fromDB: Record<string, { lat: number; lon: number }> = {}
-        for (const row of data) fromDB[row.track_key] = { lat: row.sf_lat, lon: row.sf_lon }
-        setSfOverrides(prev => ({ ...fromDB, ...prev }))
-      })
-  }, [user]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist whenever a session is loaded or cleared
   useEffect(() => { persistSlot(PERSIST_KEY_A, slotA) }, [slotA.session, slotA.driverName])
@@ -1986,12 +2187,181 @@ export function DataComparisonPage() {
   const hasAnyCsv = !!slotA.session || !!slotB.session
   const hasAnyVideo = !!slotA.videoFile || !!slotB.videoFile
 
-  // Apply S/F override to a slot: re-run lap detection with the user-placed S/F point.
-  // Currently disabled — always use auto-detected laps. Manual SF placement only affects
-  // the visual marker; auto-detection is reliable and all override heuristics were causing
-  // approach-road / half-lap regressions. Re-enable once a robust validation strategy exists.
   function applySlotSF(slot: DriverSlot): DriverSlot {
-    return slot
+    if (slot.session?.type !== 'gps') return slot
+    const sess = slot.session.session
+    const ovr = findSfOverride(sfOverrides, sess.points)
+    if (!ovr) return slot
+
+    console.log('[KC-SF] ovr=', ovr.lat.toFixed(6), ovr.lon.toFixed(6),
+      'trackKey=', computeTrackKey(sess.points),
+      'pts=', sess.points.length)
+
+    // Zone geometry constants
+    const FAR_M   = 100  // must travel this far from marker before next crossing counts
+    const CLOSE_M = 35   // reject any segment where kart never came within 35 m
+    const cosLat  = Math.cos(ovr.lat * Math.PI / 180)
+
+    // Use the heading stored when the user placed the marker — it's computed from
+    // the GPS track at the placed point and is more reliable than re-deriving it
+    // from the current session's points (which may be shifted by GPS multipath).
+    const sfHeading: number | undefined = ovr.headingDeg
+
+    // ── Segment-based crossing detector ──────────────────────────────────────
+    // Divide the GPS track into segments separated by d > FAR_M from the placed
+    // marker.  Within each segment, consider only GPS samples whose instantaneous
+    // heading is within 60° of sfHeading (forwards passes only — eliminates loop
+    // entries, hairpin exits, and pit-out/return moves).  The minimum-distance
+    // forward-heading sample is the S/F crossing for that segment.
+    const rawCrossings: { t: number; minD: number }[] = []
+    type SegSample = { timeS: number; d: number; idx: number }
+    let segSamples: SegSample[] = []
+    let inSeg = false
+
+    const flushSeg = () => {
+      if (!segSamples.length) return
+
+      // Keep only forward-heading samples (within ±60° of S/F direction)
+      const fwdSamples = sfHeading !== undefined
+        ? segSamples.filter(s => {
+            const pi = Math.max(0, s.idx - 1), ni = Math.min(sess.points.length - 1, s.idx + 1)
+            const dLat = sess.points[ni].lat - sess.points[pi].lat
+            const dLon = (sess.points[ni].lon - sess.points[pi].lon) * cosLat
+            const h = (Math.atan2(dLon, dLat) * 180 / Math.PI + 360) % 360
+            const diff = Math.min(Math.abs(h - sfHeading!), 360 - Math.abs(h - sfHeading!))
+            return diff <= 60
+          })
+        : segSamples
+
+      if (!fwdSamples.length) { segSamples = []; return }
+
+      const minEntry = fwdSamples.reduce((best, s) => s.d < best.d ? s : best)
+      if (minEntry.d >= CLOSE_M) { segSamples = []; return }
+
+      // Parabolic interpolation around minimum-distance sample
+      const mi = minEntry.idx
+      let t = sess.points[mi].timeS
+      if (mi > 0 && mi < sess.points.length - 1) {
+        const dPrev = haversineM(ovr.lat, ovr.lon, sess.points[mi - 1].lat, sess.points[mi - 1].lon)
+        const dCurr = minEntry.d
+        const dNext = haversineM(ovr.lat, ovr.lon, sess.points[mi + 1].lat, sess.points[mi + 1].lon)
+        const denom = dPrev - 2 * dCurr + dNext
+        if (Math.abs(denom) > 1e-6) {
+          const shift = (dPrev - dNext) / (2 * denom)
+          const dt = (sess.points[Math.min(sess.points.length - 1, mi + 1)].timeS - sess.points[Math.max(0, mi - 1)].timeS) / 2
+          t = sess.points[mi].timeS + shift * dt
+        }
+      }
+      rawCrossings.push({ t, minD: minEntry.d })
+      segSamples = []
+    }
+
+    for (let i = 0; i < sess.points.length; i++) {
+      const p = sess.points[i]
+      const d = haversineM(ovr.lat, ovr.lon, p.lat, p.lon)
+      if (d > FAR_M) {
+        if (inSeg) { flushSeg(); inSeg = false }
+      } else {
+        inSeg = true
+        segSamples.push({ timeS: p.timeS, d, idx: i })
+      }
+    }
+    if (inSeg) flushSeg()
+
+    console.log('[KC-SF] sfHeading=', sfHeading, 'rawCrossings=', rawCrossings.map(c => `t=${c.t.toFixed(1)}s minD=${c.minD.toFixed(1)}m`))
+
+    // ── 2b. Cluster consecutive zone crossings within 20 s ────────────────────
+    // On tight hairpins both the approach side AND the exit side can pass within
+    // CLOSE_M of the placed marker, producing two raw crossings per lap.  Among
+    // any group of raw crossings whose timestamps are within 20 s of the group's
+    // start, keep only the one where the kart came closest to the placed marker —
+    // that is always the actual S/F position, never the approach.
+    const clusteredCrossings: number[] = []
+    let ci = 0
+    while (ci < rawCrossings.length) {
+      let best = rawCrossings[ci]
+      const clusterStart = rawCrossings[ci].t
+      while (ci + 1 < rawCrossings.length && rawCrossings[ci + 1].t - clusterStart < 20) {
+        ci++
+        if (rawCrossings[ci].minD < best.minD) best = rawCrossings[ci]
+      }
+      clusteredCrossings.push(best.t)
+      ci++
+    }
+
+    console.log('[KC-SF] clusteredCrossings=', clusteredCrossings.map(t => `t=${t.toFixed(1)}s`))
+    if (clusteredCrossings.length < 2) return slot
+
+    // ── Minimum lap time filter ───────────────────────────────────────────────
+    // A GPS noise crossing 1–2 m from the placed marker can produce a spurious
+    // "lap" of only a few seconds.  Drop any crossing that creates a gap shorter
+    // than MIN_LAP_S (30 s), keeping the crossing that is closest to the placed
+    // marker among each too-short pair so the remaining boundary is correct.
+    const MIN_LAP_S = 30
+    const filtered: number[] = [clusteredCrossings[0]]
+    for (let k = 1; k < clusteredCrossings.length; k++) {
+      if (clusteredCrossings[k] - filtered[filtered.length - 1] >= MIN_LAP_S) {
+        filtered.push(clusteredCrossings[k])
+      }
+      // If the gap is too short, the new crossing is already the "closer" one
+      // from the clustering step, so we replace the previous boundary with it
+      // only if it was not already the first crossing (preserve session start).
+      else if (filtered.length > 1) {
+        filtered[filtered.length - 1] = clusteredCrossings[k]
+      }
+    }
+
+    // Use the clustered zone crossing times directly — the parabolic interpolation
+    // in flushZone already gives sub-sample precision at the closest-approach point.
+    const crossings = filtered
+
+    // Prepend an interpolated GPS point at the exact crossing time so that
+    // lap.points[0] is precisely at the S/F line regardless of GPS sample rate.
+    const interpAtTime = (pts: typeof sess.points, t: number): typeof sess.points[0] | null => {
+      const bi = pts.findIndex(p => p.timeS >= t)
+      if (bi <= 0) return null
+      const pA = pts[bi - 1], pB = pts[bi]
+      const frac = (t - pA.timeS) / (pB.timeS - pA.timeS)
+      const lerp = (a: number | null, b: number | null) =>
+        a != null && b != null ? a + frac * (b - a) : (a ?? b)
+      return {
+        timeS: t,
+        lat:  pA.lat  + frac * (pB.lat  - pA.lat),
+        lon:  pA.lon  + frac * (pB.lon  - pA.lon),
+        distanceM: pA.distanceM + frac * (pB.distanceM - pA.distanceM),
+        speedKmh:        lerp(pA.speedKmh,        pB.speedKmh),
+        rpm:             lerp(pA.rpm,              pB.rpm) != null ? Math.round(lerp(pA.rpm, pB.rpm) as number) : null,
+        throttlePct:     lerp(pA.throttlePct,     pB.throttlePct),
+        waterTempC:      lerp(pA.waterTempC,      pB.waterTempC),
+        exhaustTempC:    lerp(pA.exhaustTempC,    pB.exhaustTempC),
+        brakePressure:   lerp(pA.brakePressure,   pB.brakePressure),
+        steeringAngle:   lerp(pA.steeringAngle,   pB.steeringAngle),
+        lateralG:        lerp(pA.lateralG,        pB.lateralG),
+        longitudinalG:   lerp(pA.longitudinalG,   pB.longitudinalG),
+        lapNumber:       pA.lapNumber,
+      }
+    }
+
+    const lapGroups = crossings.slice(0, -1).map((t0, i) => {
+      const t1 = crossings[i + 1]
+      if (i === 0) {
+        const sf0 = interpAtTime(sess.points, t0)
+        if (sf0) console.log('[KC-SF] lap0 start lat=', sf0.lat.toFixed(6), 'lon=', sf0.lon.toFixed(6),
+          'distFromOvr=', haversineM(ovr.lat, ovr.lon, sf0.lat, sf0.lon).toFixed(1) + 'm')
+      }
+      const inner = sess.points.filter(p => p.timeS > t0 && p.timeS <= t1)
+      const sfPoint = interpAtTime(sess.points, t0)
+      return sfPoint ? [sfPoint, ...inner] : inner
+    }).filter(g => g.length >= 2)
+
+    if (lapGroups.length === 0) return slot
+    return {
+      ...slot,
+      session: {
+        ...slot.session,
+        session: { ...sess, lapGroups, lapCrossingTimesS: crossings },
+      },
+    }
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const effectiveSlotA = useMemo(() => applySlotSF(slotA), [slotA, sfOverrides])
@@ -2026,10 +2396,94 @@ export function DataComparisonPage() {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) > 2000
   }, [effectiveSlotA, effectiveSlotB])
 
-  const allLaps = buildLapRows(effectiveSlots)
+  const { laps: allLaps, excluded: excludedLaps } = filterPitLaps(buildLapRows(effectiveSlots, sfOverrides))
   // Keep a ref so the sfOverrides effect can read the latest allLaps without stale closures
   const allLapsRef = useRef(allLaps)
   allLapsRef.current = allLaps
+
+  // Pick the median-GPS-distance lap from a candidate set.
+  // Median avoids in-laps (short distance) and out-laps (long distance).
+  function pickMedianLap(candidates: { points: GpsPoint[], lapTimeMs: number }[]) {
+    if (!candidates.length) return null
+    const minT = Math.min(...candidates.map(c => c.lapTimeMs))
+    const clean = candidates.filter(c => c.lapTimeMs <= minT * 1.5 && c.points.length > 10)
+    const pool = clean.length ? clean : candidates
+    const byDist = pool
+      .map(c => ({ c, dist: c.points.length > 1 ? c.points[c.points.length - 1].distanceM - c.points[0].distanceM : 0 }))
+      .filter(x => x.dist > 100)
+      .sort((a, b) => a.dist - b.dist)
+    return byDist.length ? byDist[Math.floor(byDist.length / 2)].c : (pool[0] ?? null)
+  }
+
+  // Grey ribbon source for ANALYSIS mode: single clean lap selected by median GPS distance.
+  // Never falls back to the full raw session — that includes pit entry / spin excursions.
+  const ribbonMapSession = useMemo<ImportedGPSSession | undefined>(() => {
+    const base = gpsSessionList[0]
+    if (!base) return undefined
+
+    // 1. Prefer already-filtered allLaps (cleanest data)
+    if (allLaps.length > 0) {
+      const chosen = pickMedianLap(allLaps.map(l => ({ points: l.points, lapTimeMs: l.lapTimeMs })))
+      if (chosen) return { ...base, points: chosen.points }
+    }
+
+    // 2. Fall back to raw lapGroups from effectiveSession (e.g. before S/F is placed)
+    const ct = base.lapCrossingTimesS
+    const rawLaps = base.lapGroups
+      .map((group, gi) => {
+        const ms = ct && ct.length > gi + 1
+          ? Math.round((ct[gi + 1] - ct[gi]) * 1000)
+          : Math.round((group[group.length - 1].timeS - group[0].timeS) * 1000)
+        return { points: group, lapTimeMs: ms }
+      })
+      .filter(l => l.lapTimeMs >= 5000 && l.lapTimeMs <= 600000)
+    if (rawLaps.length > 0) {
+      const chosen = pickMedianLap(rawLaps)
+      if (chosen) return { ...base, points: chosen.points }
+    }
+
+    return undefined
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allLaps, gpsSessionList])
+
+  // Grey ribbon source for SET SF MODE: finds the 90 s window in the session with the
+  // highest average speed — guaranteed pure racing, never a pitstop — then filters out
+  // very slow points (< 15 km/h). Auto-detected lapGroups can be half-circuits, so we
+  // avoid them entirely and use a continuous raw-GPS window that covers >= 1 full lap.
+  const setSFRibbonSession = useMemo<ImportedGPSSession | undefined>(() => {
+    const base = gpsSessionList[0]
+    if (!base || base.points.length < 100) return undefined
+    const pts = base.points
+    const WIN = 90 // seconds
+    let bestAvgSpeed = -1
+    let bestStart = pts[0].timeS
+
+    // Slide a 90 s window across the session, tracking where average speed is highest
+    let lo = 0
+    let speedSum = 0
+    let speedCnt = 0
+    for (let hi = 0; hi < pts.length; hi++) {
+      speedSum += pts[hi].speedKmh ?? 0
+      speedCnt++
+      while (pts[hi].timeS - pts[lo].timeS > WIN) {
+        speedSum -= pts[lo].speedKmh ?? 0
+        speedCnt--
+        lo++
+      }
+      const avg = speedCnt > 0 ? speedSum / speedCnt : 0
+      if (avg > bestAvgSpeed) {
+        bestAvgSpeed = avg
+        bestStart = pts[lo].timeS
+      }
+    }
+
+    const winPts = pts.filter(
+      p => p.timeS >= bestStart && p.timeS <= bestStart + WIN && (p.speedKmh ?? 0) >= 15,
+    )
+    if (winPts.length < 50) return { ...base, points: pts }
+    return { ...base, points: winPts }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gpsSessionList])
 
   // Stage position on canvas click — user must press Save to commit
   function handleSFCanvasClick(lat: number, lon: number, headingDeg: number) {
@@ -2049,15 +2503,11 @@ export function DataComparisonPage() {
       }
     }
     setSfOverrides(newOvr)
-    localStorage.setItem('kc_sf_overrides_v3', JSON.stringify(newOvr))
+    localStorage.setItem('kc_sf_overrides_v4', JSON.stringify(newOvr))
     setSFModeActive(false)
     setPendingSF(null)
-    if (user && trackKeys.length) {
-      void supabase.from('track_sf_positions').upsert(
-        trackKeys.map(tk => ({ user_id: user.id, track_key: tk, sf_lat: lat, sf_lon: lon, updated_at: new Date().toISOString() })),
-        { onConflict: 'user_id,track_key' },
-      )
-    }
+    setSelectedLaps([])
+    setTab('laps')
   }
 
   function cancelSFMode() {
@@ -2076,18 +2526,16 @@ export function DataComparisonPage() {
       }
     }
     setSfOverrides(newOvr)
-    localStorage.setItem('kc_sf_overrides_v3', JSON.stringify(newOvr))
-    if (user) {
-      for (const tk of trackKeys) {
-        void supabase.from('track_sf_positions').delete().eq('user_id', user.id).eq('track_key', tk)
-      }
-    }
+    localStorage.setItem('kc_sf_overrides_v4', JSON.stringify(newOvr))
+    setSelectedLaps([])
+    setTab('laps')
   }
 
   const hasSFOverride = [slotA, slotB].some(s =>
-    s.session?.type === 'gps' && !!sfOverrides[computeTrackKey((s.session as { type: 'gps'; session: ImportedGPSSession }).session.points)]
+    s.session?.type === 'gps' && !!findSfOverride(sfOverrides, (s.session as { type: 'gps'; session: ImportedGPSSession }).session.points)
   )
   const bestLapMs = allLaps.length ? Math.min(...allLaps.map(l => l.lapTimeMs)) : 0
+
 
   // When S/F override changes, remap selected laps to the new segmentation so the map updates
   useEffect(() => {
@@ -2139,48 +2587,36 @@ export function DataComparisonPage() {
   // Synthetic GPS sessions from selected laps (for TrackMapCanvas)
   // useMemo keeps the array reference stable across hover re-renders so TrackMapCanvas
   // doesn't reset its viewport (zoom/pan) every time hoverDistM changes.
-  const selectedMapSessions: ImportedGPSSession[] = useMemo(() => selectedLaps.map((lap) => {
-    // Apply display-time departure-road trim.  detectLapsFromGps runs at import
-    // time so already-stored lap groups may still contain departure-road GPS.
-    // trimLapToCircuit detects the extra S/F zone re-entry and strips it.
-    const sfPos = sfPositions[lap.sessionIdx] ?? sfPositions[0] ?? null
-    const pts = sfPos ? trimLapToCircuit(lap.points, sfPos.lat, sfPos.lon) : lap.points
-    return {
-      id: `sel-${lap.sessionIdx}-${lap.lapNumber}`,
-      filename: lap.driverLabel,
-      brand: lap.brand,
-      driverLabel: `${lap.driverLabel} — Lap ${lap.lapNumber}`,
-      points: pts,
-      lapGroups: [pts],
-      lapCrossingTimesS: pts.length > 0 ? [pts[0].timeS] : undefined,
-      totalDistanceM: pts[pts.length - 1]?.distanceM ?? 0,
-      durationS: pts[pts.length - 1]?.timeS ?? 0,
+  const selectedMapSessions: ImportedGPSSession[] = useMemo(() => {
+    return selectedLaps.map((lap) => {
+      const pts = lap.points
+      return {
+        id: `sel-${lap.sessionIdx}-${lap.lapNumber}`,
+        filename: lap.driverLabel,
+        brand: lap.brand,
+        driverLabel: `${lap.driverLabel} — Lap ${lap.lapNumber}`,
+        points: pts,
+        lapGroups: [pts],
+        lapCrossingTimesS: pts.length > 0 ? [pts[0].timeS] : undefined,
+        totalDistanceM: pts[pts.length - 1]?.distanceM ?? 0,
+        durationS: pts[pts.length - 1]?.timeS ?? 0,
+      }
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLaps])
+  // Stable S/F position from the saved override — does not change when laps are selected/deselected.
+  const sfPosition = useMemo<{ lat: number; lon: number } | undefined>(() => {
+    for (const slot of [slotA, slotB]) {
+      if (slot.session?.type === 'gps') {
+        const tk = computeTrackKey(slot.session.session.points)
+        const ovr = sfOverrides[tk]
+        if (ovr) return { lat: ovr.lat, lon: ovr.lon }
+      }
     }
-  }), [selectedLaps, sfPositions])
+    return undefined
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slotA, slotB, sfOverrides])
 
-  // Approximate S/F position per session, derived from the first GPS point of each
-  // detected lap group.  Used for display-time departure-road trimming below.
-  const sfPositions = useMemo(() => gpsSessionList.map(sess => {
-    if (!sess.lapGroups || sess.lapGroups.length === 0) return null
-    let sumLat = 0, sumLon = 0, cnt = 0
-    for (const g of sess.lapGroups) {
-      if (g.length > 0) { sumLat += g[0].lat; sumLon += g[0].lon; cnt++ }
-    }
-    return cnt > 0 ? { lat: sumLat / cnt, lon: sumLon / cnt } : null
-  }), [gpsSessionList])
-
-  // Full-circuit reference GPS for the grey ribbon and racing-line clip.
-  // Using middle laps only (index 1 to N-2) guarantees clean circuit coverage
-  // without approach-road or departure-road GPS points.
-  const mapReferencePoints = useMemo(() => {
-    if (setSFMode || gpsSessionList.length === 0) return undefined
-    const sess = gpsSessionList[0]
-    if (!sess) return undefined
-    if (sess.lapGroups && sess.lapGroups.length >= 3) {
-      return sess.lapGroups.slice(1, -1).flat()
-    }
-    return sess.lapGroups?.flat() ?? sess.points
-  }, [gpsSessionList, setSFMode])
   const LAP_COLOR_OPTIONS = ['#EF4444','#3B82F6','#22C55E','#F59E0B','#8B5CF6','#EC4899','#14B8A6','#F97316','#0EA5E9']
   const selectedColors = useMemo(
     () => selectedLaps.map((l, i) => lapColors[lapKey(l)] ?? LAP_COLOR_OPTIONS[i % LAP_COLOR_OPTIONS.length]),
@@ -2198,6 +2634,7 @@ export function DataComparisonPage() {
 
   const TABS: { id: Tab; label: string; gpsOnly?: boolean }[] = [
     { id: 'laps',     label: 'Lap Times' },
+    { id: 'track',    label: 'Track',     gpsOnly: true },
     { id: 'analysis', label: 'Analysis',  gpsOnly: true },
     { id: 'sectors',  label: 'Sectors',   gpsOnly: true },
     { id: 'export',   label: 'Export' },
@@ -2225,9 +2662,21 @@ export function DataComparisonPage() {
 
   function hasChannelData(channelId: string): boolean {
     if (channelId === 'delta') return selectedLaps.filter(l => l.points.length > 1).length >= 2
+    if (channelId === 'elapsed') return selectedLaps.filter(l => l.points.length > 1).length >= 1
     const ch = ALL_CHANNELS.find(c => c.id === channelId)
     if (!ch) return false
     return selectedLaps.some(l => l.points.some(p => { const v = ch.get(p); return v != null && v > 0 }))
+  }
+
+  // Every GPS upload navigates to the Track tab so the user always places (or confirms) the
+  // S/F line before seeing lap data. If a saved position exists it is pre-populated as the
+  // pending marker — the user just clicks Save to keep it, or clicks elsewhere to move it.
+  function handleGPSLoaded(points: GpsPoint[]) {
+    const tk = computeTrackKey(points)
+    const saved = sfOverrides[tk]
+    if (saved) setPendingSF({ lat: saved.lat, lon: saved.lon, headingDeg: saved.headingDeg ?? 0 })
+    setTab('track')
+    setTimeout(() => document.getElementById('analysis-section')?.scrollIntoView({ behavior: 'smooth' }), 150)
   }
 
   return (
@@ -2235,8 +2684,8 @@ export function DataComparisonPage() {
 
       {/* ── Two-driver import panels ── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        <DriverPanel slot={slotA} idx={0} onUpdate={setSlotA} userId={user?.id ?? null} karts={karts} />
-        <DriverPanel slot={slotB} idx={1} onUpdate={setSlotB} userId={user?.id ?? null} karts={karts} />
+        <DriverPanel slot={slotA} idx={0} onUpdate={setSlotA} userId={user?.id ?? null} karts={karts} onGPSLoaded={handleGPSLoaded} effectiveSession={effectiveSlotA.session?.type === 'gps' ? effectiveSlotA.session.session : undefined} canUseVideo={tier === 'pro_team'} />
+        <DriverPanel slot={slotB} idx={1} onUpdate={setSlotB} userId={user?.id ?? null} karts={karts} onGPSLoaded={handleGPSLoaded} effectiveSession={effectiveSlotB.session?.type === 'gps' ? effectiveSlotB.session.session : undefined} canUseVideo={tier === 'pro_team'} />
       </div>
 
       {/* ── Continue button ── */}
@@ -2251,8 +2700,8 @@ export function DataComparisonPage() {
         </div>
       )}
 
-      {/* ── Video comparison player ── */}
-      {hasAnyVideo && (
+      {/* ── Video comparison player (Pro Team only) ── */}
+      {tier === 'pro_team' && hasAnyVideo && (
         <div className="mb-6">
           <ComparisonPlayer slotA={slotA} slotB={slotB} />
         </div>
@@ -2269,16 +2718,18 @@ export function DataComparisonPage() {
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3">
-            <div className="bg-bg-card border border-dashed border-border-color rounded-card p-4 flex items-center gap-4 opacity-50 select-none">
-              <div className="w-8 h-8 rounded-lg bg-bg-elevated flex items-center justify-center flex-shrink-0">
-                <Video size={16} className="text-text-muted" />
+            {tier === 'pro_team' && (
+              <div className="bg-bg-card border border-dashed border-border-color rounded-card p-4 flex items-center gap-4 opacity-50 select-none">
+                <div className="w-8 h-8 rounded-lg bg-bg-elevated flex items-center justify-center flex-shrink-0">
+                  <Video size={16} className="text-text-muted" />
+                </div>
+                <div>
+                  <p className="text-[10px] font-heading font-bold uppercase tracking-widest text-text-muted mb-0.5">Coming Soon</p>
+                  <p className="font-heading font-bold text-text-primary text-sm leading-snug">Video Analysis — GoPro &amp; DJI</p>
+                  <p className="text-xs text-text-muted mt-0.5">Side-by-side video with live telemetry overlay. Upload GoPro or DJI footage and both cameras play in sync with your data.</p>
+                </div>
               </div>
-              <div>
-                <p className="text-[10px] font-heading font-bold uppercase tracking-widest text-text-muted mb-0.5">Coming Soon</p>
-                <p className="font-heading font-bold text-text-primary text-sm leading-snug">Video Analysis — GoPro &amp; DJI</p>
-                <p className="text-xs text-text-muted mt-0.5">Side-by-side video with live telemetry overlay. Upload GoPro or DJI footage and both cameras play in sync with your data.</p>
-              </div>
-            </div>
+            )}
           </div>
           <div>
             <p className="text-xs font-heading font-bold text-text-muted uppercase tracking-wider mb-3">Data analysis tools</p>
@@ -2357,11 +2808,113 @@ export function DataComparisonPage() {
             </div>
           )}
 
+          {!isDifferentTrack && tab === 'track' && (
+            <div className="bg-bg-card border border-border-color rounded-card p-4 flex flex-col" style={{ minHeight: 'calc(100vh - 220px)' }}>
+              {/* Header */}
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                <div>
+                  <p className="text-sm font-heading font-bold text-text-primary">Set Start / Finish Line</p>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    {hasSFOverride && !pendingSF
+                      ? 'Start/Finish saved — click the track to reposition, or continue to Lap Times.'
+                      : pendingSF
+                      ? 'Click Save to confirm this position.'
+                      : 'Click on the track where your Start/Finish line is.'}
+                  </p>
+                </div>
+                {hasSFOverride && !pendingSF && (
+                  <button type="button"
+                    onClick={() => setTab('laps')}
+                    className="px-5 py-2 rounded-card bg-accent-primary text-bg-base font-heading font-bold text-xs uppercase tracking-wide hover:opacity-90 transition-opacity"
+                  >View Lap Times →</button>
+                )}
+              </div>
+
+              {/* Full-height map — always in SF placement mode */}
+              <div style={{ flex: '1 1 0', minHeight: 400, position: 'relative' }}>
+                <TrackMapCanvas
+                  sessions={[]}
+                  colors={[]}
+                  hoverDistM={null}
+                  setSFMode={true}
+                  onSetSF={handleSFCanvasClick}
+                  pendingSF={pendingSF}
+                  ribbonSession={setSFRibbonSession}
+                  sfPosition={sfPosition}
+                />
+                {/* Instruction banner */}
+                {!pendingSF && !hasSFOverride && (
+                  <div style={{ position: 'absolute', top: 8, left: 8, right: 8, background: 'rgba(255,255,255,0.95)', borderRadius: 6, border: '1px solid #FCD34D', padding: '5px 10px', fontSize: 11, color: '#92400E', zIndex: 10, pointerEvents: 'none', textAlign: 'center' }}>
+                    Click on the track to place your Start/Finish line
+                  </div>
+                )}
+                {pendingSF && (
+                  <div style={{ position: 'absolute', top: 8, left: 8, right: 160, background: 'rgba(255,255,255,0.95)', borderRadius: 6, border: '1px solid #FCD34D', padding: '5px 10px', fontSize: 11, color: '#92400E', zIndex: 10, pointerEvents: 'none' }}>
+                    Click Save to confirm, or click elsewhere on the track to reposition
+                  </div>
+                )}
+                {/* Save / Cancel controls */}
+                <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', gap: 6, zIndex: 10 }}>
+                  {pendingSF && (
+                    <button type="button" onClick={confirmSetSF}
+                      style={{ padding: '3px 8px', fontSize: 10, fontWeight: 700, borderRadius: 5, border: '1px solid #16A34A', background: '#16A34A', color: '#fff', cursor: 'pointer' }}
+                    >Save</button>
+                  )}
+                  {pendingSF && (
+                    <button type="button" onClick={() => setPendingSF(null)}
+                      style={{ padding: '3px 8px', fontSize: 10, fontWeight: 700, borderRadius: 5, border: '1px solid #F59E0B', background: '#F59E0B', color: '#fff', cursor: 'pointer' }}
+                    >Cancel</button>
+                  )}
+                  {!pendingSF && hasSFOverride && (
+                    <button type="button" onClick={resetSF}
+                      style={{ padding: '3px 8px', fontSize: 10, fontWeight: 700, borderRadius: 5, border: '1px solid #F59E0B', color: '#92400E', background: 'rgba(255,255,255,0.92)', cursor: 'pointer' }}
+                    >Reset S/F</button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {!isDifferentTrack && tab === 'laps' && (
             <div>
-              <p className="text-[10px] text-text-muted mb-2 px-0.5">
-                Timed laps only — out-lap and in-lap excluded. Click any lap to select it for comparison (up to 2). Click again to deselect.
-              </p>
+              {hasGPS && allLaps.length === 0 && (
+                <div className="flex flex-col items-center gap-3 py-10 text-center">
+                  <MapPin size={28} className="text-accent-primary opacity-70" />
+                  <p className="font-heading font-semibold text-text-primary text-sm">Place your Start/Finish line</p>
+                  <p className="text-xs text-text-muted max-w-xs">Go to the <strong>Track</strong> tab and click on the track where the Start/Finish line is. Laps will appear here once it's saved.</p>
+                  <button
+                    type="button"
+                    onClick={() => setTab('track')}
+                    className="mt-1 px-5 py-2 rounded-card bg-accent-primary text-bg-base font-heading font-bold text-xs uppercase tracking-wide hover:opacity-90 transition-opacity"
+                  >Go to Track →</button>
+                </div>
+              )}
+              {(!hasGPS || allLaps.length > 0) && (<>
+              <div className="mb-2 px-0.5">
+                <p className="text-[10px] text-text-muted">
+                  Timed laps only. Click a lap to select for comparison (up to 2). Click again to deselect.
+                </p>
+                {excludedLaps.length > 0 && (() => {
+                  const byReason: Record<string, number> = {}
+                  for (const e of excludedLaps) byReason[e.reason] = (byReason[e.reason] ?? 0) + 1
+                  return (
+                    <details className="mt-1 group">
+                      <summary className="text-[10px] text-amber-500 cursor-pointer select-none list-none flex items-center gap-1">
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-500 flex-shrink-0" />
+                        {excludedLaps.length} lap{excludedLaps.length !== 1 ? 's' : ''} not shown — click to see why
+                      </summary>
+                      <ul className="mt-1 ml-2.5 space-y-0.5">
+                        {Object.entries(byReason).map(([reason, count]) => (
+                          <li key={reason} className="text-[10px] text-text-muted flex gap-1.5">
+                            <span className="text-amber-500 flex-shrink-0">·</span>
+                            {count === 1 ? '1 lap' : `${count} laps`}: {reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )
+                })()}
+              </div>
             <div className="overflow-x-auto rounded-card border border-border-color">
               <table className="w-full text-xs">
                 <thead>
@@ -2423,6 +2976,7 @@ export function DataComparisonPage() {
                 </tbody>
               </table>
             </div>
+            </>)}
             </div>
           )}
 
@@ -2578,18 +3132,27 @@ export function DataComparisonPage() {
                         {/* Map panel */}
                         <div style={{ flex: 1, height: '100%', overflow: 'hidden', minWidth: 0, position: 'relative' }}>
                           <TrackMapCanvas
-                            sessions={setSFMode && gpsSessionList.length > 0 ? gpsSessionList : selectedMapSessions}
-                            colors={setSFMode && gpsSessionList.length > 0 ? gpsSlots.map(s => s.color) : selectedColors}
+                            sessions={setSFMode ? [] : selectedMapSessions}
+                            colors={setSFMode ? [] : selectedColors}
                             hoverDistM={hoverDistM}
                             setSFMode={setSFMode}
                             onSetSF={handleSFCanvasClick}
                             pendingSF={pendingSF}
-                            referencePoints={mapReferencePoints}
+                            ribbonSession={setSFRibbonSession ?? ribbonMapSession}
+                            sfPosition={sfPosition}
                           />
-                          {/* Auto-detect notice — top of map, only shown until user manually places the S/F line */}
+                          {/* S/F placement prompt — shown until user manually places the S/F line */}
                           {hasGPS && !hasSFOverride && !setSFMode && (
-                            <div style={{ position: 'absolute', top: 8, left: 8, right: 90, background: 'rgba(255,255,255,0.93)', borderRadius: 6, border: '1px solid #E5E7EB', padding: '5px 10px', fontSize: 11, color: '#6B7280', zIndex: 10, pointerEvents: 'none' }}>
-                              Start/finish line auto-detected — if it looks wrong, use "Set S/F" to reposition it
+                            <div style={{ position: 'absolute', top: 8, left: 8, right: 90, background: 'rgba(255,255,255,0.93)', borderRadius: 6, border: '1px solid #FCD34D', padding: '5px 10px', fontSize: 11, color: '#92400E', zIndex: 10, pointerEvents: 'none' }}>
+                              Click "Set S/F" to place your Start/Finish line and see lap data
+                            </div>
+                          )}
+                          {/* Set SF instruction */}
+                          {setSFMode && (
+                            <div style={{ position: 'absolute', top: 8, left: 8, right: pendingSF ? 160 : 220, background: 'rgba(255,255,255,0.95)', borderRadius: 6, border: '1px solid #FCD34D', padding: '5px 10px', fontSize: 11, color: '#92400E', zIndex: 10, pointerEvents: 'none' }}>
+                              {pendingSF
+                                ? 'Click Save to confirm'
+                                : 'Click on the track to place your Start/Finish line'}
                             </div>
                           )}
                           {/* S/F controls overlaid on map */}

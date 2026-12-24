@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { Session } from '@/types'
 import { supabase } from '@/lib/supabase'
-import { cacheAll, getCached } from '@/lib/localDB'
+import { cacheAll, replaceAll, getCached } from '@/lib/localDB'
 
 const SESSION_SELECT = '*, track:tracks(name, country, location), kart:karts(nickname, chassis_type, driver_name, kart_class)'
 
@@ -33,7 +33,7 @@ export function useSessions() {
       setOffline(false)
       setError(null)
       setData(rows as Session[])
-      void cacheAll('sessions', rows as unknown as Record<string, unknown>[])
+      void replaceAll('sessions', rows as unknown as Record<string, unknown>[])
     }
     setLoading(false)
   }, [])

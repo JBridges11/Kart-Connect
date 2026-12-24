@@ -1,11 +1,18 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { User, Session } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
+import { clearUserData } from '@/lib/clearUserData'
+
+// Persists across clearUserData() so we can detect account switches on fresh loads.
+// Intentionally NOT in the user-scoped clearing list.
+const LAST_USER_KEY = 'kc_last_user_id'
 
 interface AuthContextValue {
   user: User | null
   session: Session | null
   loading: boolean
+  /** True while stale data from a previous account is being cleared — render a spinner, not page content. */
+  isClearing: boolean
   /**
    * Force a server-authoritative refresh of the user object in context.
    * Call this after operations that change the user's email (or other
@@ -19,6 +26,7 @@ const AuthContext = createContext<AuthContextValue>({
   user: null,
   session: null,
   loading: true,
+  isClearing: false,
   refreshUser: async () => {},
 })
 
@@ -26,15 +34,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
+  const [isClearing, setIsClearing] = useState(false)
+  // Track the last signed-in user ID so we can detect account switches
+  const lastUserIdRef = useRef<string | null>(null)
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    // Initial session check — runs while loading=true so the spinner is already showing.
+    // We clear stale data HERE (before setLoading(false)) so components never mount
+    // with a previous user's localStorage/IndexedDB data.
+    void (async () => {
+      const { data } = await supabase.auth.getSession()
+      const currentId = data.session?.user?.id ?? null
+      const storedId = localStorage.getItem(LAST_USER_KEY)
+
+      if (currentId && currentId !== storedId) {
+        await clearUserData()
+      }
+
+      if (currentId) localStorage.setItem(LAST_USER_KEY, currentId)
+
+      lastUserIdRef.current = currentId
       setSession(data.session)
       setUser(data.session?.user ?? null)
       setLoading(false)
-    })
+    })()
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, s) => {
+      const incomingId = s?.user?.id ?? null
+
+      // Safety net: if a different user signs in mid-session (without an explicit sign-out),
+      // block rendering via isClearing while we wipe the previous user's cached data.
+      if (incomingId && lastUserIdRef.current && incomingId !== lastUserIdRef.current) {
+        setIsClearing(true)
+        await clearUserData()
+        setIsClearing(false)
+      }
+
+      // On explicit sign-out, clear cached data (belt-and-suspenders alongside
+      // the explicit call in signOut() — also covers token expiry and other tabs).
+      if (event === 'SIGNED_OUT') {
+        await clearUserData()
+      }
+
+      if (incomingId) localStorage.setItem(LAST_USER_KEY, incomingId)
+      lastUserIdRef.current = incomingId
+
       if (event === 'USER_UPDATED') {
         // USER_UPDATED fires for any user attribute change (email, password, metadata).
         // The session JWT may still carry the old email claim until the token is
@@ -59,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, session, loading, refreshUser }}>
+    <AuthContext.Provider value={{ user, session, loading, isClearing, refreshUser }}>
       {children}
     </AuthContext.Provider>
   )

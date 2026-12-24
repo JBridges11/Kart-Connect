@@ -70,16 +70,16 @@
       <p class="greeting">Hi <strong>{{first_name}}</strong>,<br /><br />You're now set up on the <strong>Privateer Annual</strong> plan. Here's everything included in your subscription:</p>
       <div class="plan-badge-row">
         <span class="plan-badge">Privateer — Active</span>
-        <span class="annual-tag">&#10003; Annual &nbsp;·&nbsp; 2 Months Free</span>
+        <span class="annual-tag">&#10003; Annual &nbsp;·&nbsp; Save 45%</span>
       </div>
-      <div class="plan-price">£124.99/year &nbsp;&middot;&nbsp; 1 Driver &nbsp;&middot;&nbsp; <strong>Saving 2 months vs monthly</strong></div>
+      <div class="plan-price">£84.99/year &nbsp;&middot;&nbsp; 1 Driver &nbsp;&middot;&nbsp; <strong>Saving 45% vs monthly</strong></div>
 
       <!-- Savings highlight -->
       <div class="savings-block">
         <div class="savings-icon">&#127881;</div>
         <div class="savings-text">
           <strong>You're saving with annual billing</strong>
-          <span>At £10.42/mo equivalent — 2 months free compared to paying monthly.</span>
+          <span>At £7.08/mo equivalent — save 45% vs monthly billing.</span>
         </div>
       </div>
 

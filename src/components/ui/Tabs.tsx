@@ -17,7 +17,7 @@ export function Tabs({ tabs, activeTab, onChange, className = '' }: TabsProps) {
   return (
     <div
       role="tablist"
-      className={['flex border-b border-border-color overflow-x-auto', className].join(' ')}
+      className={['flex border-b border-border-color', className].join(' ')}
     >
       {tabs.map(tab => (
         <button
@@ -27,7 +27,7 @@ export function Tabs({ tabs, activeTab, onChange, className = '' }: TabsProps) {
           onClick={() => onChange(tab.id)}
           type="button"
           className={[
-            'flex items-center gap-1.5 px-4 py-3 text-sm whitespace-nowrap border-b-2 -mb-px transition-colors duration-150 cursor-pointer',
+            'flex-1 flex items-center justify-center gap-1.5 px-2 py-3 text-sm whitespace-nowrap border-b-2 -mb-px transition-colors duration-150 cursor-pointer',
             activeTab === tab.id
               ? 'border-accent-primary text-accent-primary font-semibold'
               : 'border-transparent text-text-muted hover:text-text-primary',

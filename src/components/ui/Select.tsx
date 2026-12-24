@@ -16,7 +16,7 @@ export function Select({ label, error, options, placeholder, className = '', id,
       {label && (
         <label
           htmlFor={selectId}
-          className="font-heading text-xs uppercase tracking-wider text-text-muted"
+          className="font-heading text-xs font-bold uppercase tracking-wider text-text-muted"
         >
           {label}
         </label>

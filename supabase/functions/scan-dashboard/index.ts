@@ -6,27 +6,60 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-async function requireActiveSubscription(req: Request): Promise<{ userId: string } | Response> {
-  const token = (req.headers.get('Authorization') ?? '').replace('Bearer ', '').trim()
-  if (!token) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-      status: 401, headers: { ...CORS, 'Content-Type': 'application/json' },
-    })
-  }
+async function resolveUserId(req: Request, body: Record<string, unknown>): Promise<{ userId: string } | Response> {
   const admin = createClient(
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
   )
-  const { data: { user }, error } = await admin.auth.getUser(token)
+
+  // Guest QR mode: token being valid + race weekend being live is sufficient auth
+  const guestToken = body.guestToken as string | undefined
+  if (guestToken) {
+    const { data: driver } = await admin
+      .from('race_weekend_drivers')
+      .select('race_weekend_id')
+      .eq('token', guestToken)
+      .eq('token_is_active', true)
+      .maybeSingle()
+    if (!driver) {
+      return new Response(JSON.stringify({ error: 'Invalid guest token' }), {
+        status: 401, headers: { ...CORS, 'Content-Type': 'application/json' },
+      })
+    }
+    const { data: weekend } = await admin
+      .from('race_weekends')
+      .select('went_live_at, ended_at')
+      .eq('id', driver.race_weekend_id)
+      .maybeSingle()
+    if (!weekend?.went_live_at || weekend.ended_at) {
+      return new Response(JSON.stringify({ error: 'Session not active' }), {
+        status: 403, headers: { ...CORS, 'Content-Type': 'application/json' },
+      })
+    }
+    return { userId: 'guest' }
+  }
+
+  // Authenticated user: validate JWT
+  const jwt = (req.headers.get('Authorization') ?? '').replace('Bearer ', '').trim()
+  if (!jwt) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401, headers: { ...CORS, 'Content-Type': 'application/json' },
+    })
+  }
+  const { data: { user }, error } = await admin.auth.getUser(jwt)
   if (error || !user) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401, headers: { ...CORS, 'Content-Type': 'application/json' },
     })
   }
+  return checkSubscription(admin, user.id)
+}
+
+async function checkSubscription(admin: ReturnType<typeof createClient>, userId: string): Promise<{ userId: string } | Response> {
   const { data: sub } = await admin
     .from('subscriptions')
     .select('status, trial_end')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .maybeSingle()
   const isActive =
     sub?.status === 'active' ||
@@ -36,7 +69,7 @@ async function requireActiveSubscription(req: Request): Promise<{ userId: string
       status: 403, headers: { ...CORS, 'Content-Type': 'application/json' },
     })
   }
-  return { userId: user.id }
+  return { userId }
 }
 
 const PROMPT = `You are analysing a karting data logger or dashboard display.
@@ -75,10 +108,11 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
 
   try {
-    const authResult = await requireActiveSubscription(req)
+    const body = await req.json() as Record<string, unknown>
+    const authResult = await resolveUserId(req, body)
     if (authResult instanceof Response) return authResult
 
-    const { image, mimeType } = await req.json() as { image: string; mimeType: string }
+    const { image, mimeType } = body as { image: string; mimeType: string }
     console.log('scan-dashboard: received image, mimeType:', mimeType, 'size:', image.length)
 
     const apiKey = Deno.env.get('ANTHROPIC_API_KEY')

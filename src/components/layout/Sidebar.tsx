@@ -46,12 +46,14 @@ export function Sidebar() {
   const garageLabel    = tier === 'privateer' ? t('nav.my_kart') : tier === 'team' || tier === 'pro_team' ? t('nav.my_team') : t('nav.garage')
   const analyticsLabel = tier === 'team' || tier === 'pro_team' ? t('nav.leaderboard') : t('nav.analytics')
 
+  const canUseDataLogger = tier === 'team' || tier === 'pro_team'
+
   const navItems = [
     { to: '/',                  icon: LayoutDashboard, label: t('nav.home'),        exact: true },
     { to: '/tracks',            icon: MapPin,          label: t('nav.tracks'),      exact: false },
     { to: '/garage',            icon: Wrench,          label: garageLabel,          exact: false },
     { to: '/analytics',         icon: BarChart2,       label: analyticsLabel,       exact: false },
-    { to: '/data-comparison',   icon: Activity,        label: 'Data Logger',        exact: false },
+    ...(canUseDataLogger ? [{ to: '/data-comparison', icon: Activity, label: 'Data Logger', exact: false }] : []),
     { to: '/weather',           icon: CloudRain,       label: 'Weather',            exact: false },
     { to: '/settings',          icon: Settings,        label: t('nav.settings'),    exact: false },
   ]

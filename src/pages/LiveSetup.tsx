@@ -1,11 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams } from 'react-router-dom'
-import { CheckCircle2, AlertTriangle, Clock, Loader2, ChevronLeft, Plus, Camera, X } from 'lucide-react'
+import { CheckCircle2, AlertTriangle, Clock, Loader2, ChevronLeft, Plus, Camera, Images, X } from 'lucide-react'
+import { isNative } from '@/lib/native'
+
+const hasCamera = isNative || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
 import { SetupForm } from '@/components/forms/SetupForm'
 import { setupDefaults } from '@/lib/setupDefaults'
 import type { SetupFormData } from '@/types'
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string
+const SUPABASE_URL      = import.meta.env.VITE_SUPABASE_URL      as string
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string
 const DEFAULT_NUM_SLOTS = 8
 
 interface WeekendFormat {
@@ -78,8 +82,8 @@ interface DashScanResult {
   top_speed_unit: 'kph' | 'mph' | null
 }
 
-function ErrorScreen({ code }: { code: ErrorCode }) {
-  const messages: Record<ErrorCode, { title: string; body: string }> = {
+function ErrorScreen({ code, onRetry }: { code: ErrorCode; onRetry?: () => void }) {
+  const messages: Record<ErrorCode, { title: string; body: string; retryLabel?: string }> = {
     invalid_token: {
       title: 'Invalid Link',
       body: 'This setup link is not valid. Please check the URL or ask your team manager for a new QR code.',
@@ -87,6 +91,7 @@ function ErrorScreen({ code }: { code: ErrorCode }) {
     not_live_yet: {
       title: 'Not Live Yet',
       body: "The session hasn't gone live yet. Your manager will activate it shortly.",
+      retryLabel: 'Check Again',
     },
     session_ended: {
       title: 'Session Ended',
@@ -94,11 +99,13 @@ function ErrorScreen({ code }: { code: ErrorCode }) {
     },
     session_expired: {
       title: 'Session Expired',
-      body: 'This session has expired. Contact your manager if you need access.',
+      body: 'Your manager can extend access from the app. Once they\'ve done that, tap the button below to reload.',
+      retryLabel: 'Try Again',
     },
     server_error: {
       title: 'Something went wrong',
       body: 'A server error occurred. Please try again in a moment.',
+      retryLabel: 'Retry',
     },
   }
   const msg = messages[code]
@@ -108,6 +115,15 @@ function ErrorScreen({ code }: { code: ErrorCode }) {
         <AlertTriangle size={40} className="mx-auto mb-4 text-orange-500" />
         <h1 className="text-xl font-bold text-gray-900 mb-2">{msg.title}</h1>
         <p className="text-gray-500 text-sm">{msg.body}</p>
+        {msg.retryLabel && onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-6 w-full py-3 px-4 rounded-xl bg-yellow-400 text-black text-sm font-bold hover:bg-yellow-300 transition-colors cursor-pointer"
+          >
+            {msg.retryLabel}
+          </button>
+        )}
         <img src="/logo-pdf.png" alt="Kart Connect" className="h-10 mx-auto mt-10 opacity-50" />
       </div>
     </div>
@@ -168,12 +184,10 @@ export function LiveSetupPage() {
 
   // Dashboard scan
   const dashFileRef = useRef<HTMLInputElement>(null)
+  const dashGalleryRef = useRef<HTMLInputElement>(null)
+  const hotPressureRefs = useRef<(HTMLInputElement | null)[]>([])
   const [scanningDash, setScanningDash] = useState(false)
   const [dashResult, setDashResult] = useState<DashScanResult | null>(null)
-
-  // Tyre pressure scan
-  const pressureFileRef = useRef<HTMLInputElement>(null)
-  const [scanningPressures, setScanningPressures] = useState(false)
 
   const loadData = useCallback(async () => {
     try {
@@ -331,11 +345,27 @@ export function LiveSetupPage() {
     return () => window.removeEventListener('online', handleOnline)
   }, [drainOfflineQueue])
 
+  const POST_SESSION_KEYS: Array<keyof SetupFormData> = [
+    'hot_pressure_fl', 'hot_pressure_fr', 'hot_pressure_rl', 'hot_pressure_rr',
+    'max_engine_temp_c', 'low_engine_temp_c', 'max_exhaust_temp_c', 'low_exhaust_temp_c',
+    'max_rpm', 'low_rpm', 'top_speed_kph', 'low_speed_kph',
+  ]
+
   function openSlot(slotNum: number) {
     if (!guestData) return
     const slot = guestData.slots[String(slotNum)]
     setCurrentSlot(slotNum)
-    setCurrentSetup(slot?.setup ? { ...slot.setup } : { ...setupDefaults })
+
+    let initialSetup: Partial<SetupFormData>
+    if (slot?.setup) {
+      initialSetup = { ...slot.setup }
+    } else if (guestData.previous_setup) {
+      initialSetup = { ...guestData.previous_setup } as Partial<SetupFormData>
+      POST_SESSION_KEYS.forEach(k => { delete (initialSetup as Record<string, unknown>)[k] })
+    } else {
+      initialSetup = { ...setupDefaults }
+    }
+    setCurrentSetup(initialSetup)
     setFormKey(0)
 
     setSaveError(null)
@@ -345,12 +375,6 @@ export function LiveSetupPage() {
     setAutoSaveState('idle')
     setPageState('form')
   }
-
-  const POST_SESSION_KEYS: Array<keyof SetupFormData> = [
-    'hot_pressure_fl', 'hot_pressure_fr', 'hot_pressure_rl', 'hot_pressure_rr',
-    'max_engine_temp_c', 'low_engine_temp_c', 'max_exhaust_temp_c', 'low_exhaust_temp_c',
-    'max_rpm', 'low_rpm', 'top_speed_kph', 'low_speed_kph',
-  ]
 
   function copyFromSlot(slotNum: number) {
     if (!guestData) return
@@ -475,43 +499,22 @@ export function LiveSetupPage() {
       const base64 = await compressToBase64(file)
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-dashboard`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: base64, mimeType: 'image/jpeg' }),
+        headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON_KEY },
+        body: JSON.stringify({ image: base64, mimeType: 'image/jpeg', guestToken: token }),
       })
-      const data = await res.json() as DashScanResult
-      if (!res.ok) throw new Error('Scan failed')
-      setDashResult(data)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        const d = data as Record<string, unknown>
+        const msg = String(d.error || d.message || d.msg || `HTTP ${res.status}: ${JSON.stringify(d)}`)
+        throw new Error(msg)
+      }
+      setDashResult(data as DashScanResult)
     } catch (err) {
       alert(`Dashboard scan failed: ${String(err)}`)
     } finally {
       setScanningDash(false)
       if (dashFileRef.current) dashFileRef.current.value = ''
-    }
-  }
-
-  async function handlePressureScanFile(file: File) {
-    setScanningPressures(true)
-    try {
-      const base64 = await compressToBase64(file)
-      const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-tyre-pressures`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: base64, mimeType: 'image/jpeg' }),
-      })
-      const r = await res.json() as { fl: number | null; fr: number | null; rl: number | null; rr: number | null }
-      if (!res.ok) throw new Error('Scan failed')
-      setCurrentSetup(prev => ({
-        ...prev,
-        ...(r.fl != null && { hot_pressure_fl: r.fl }),
-        ...(r.fr != null && { hot_pressure_fr: r.fr }),
-        ...(r.rl != null && { hot_pressure_rl: r.rl }),
-        ...(r.rr != null && { hot_pressure_rr: r.rr }),
-      }))
-    } catch (err) {
-      alert(`Pressure scan failed: ${String(err)}`)
-    } finally {
-      setScanningPressures(false)
-      if (pressureFileRef.current) pressureFileRef.current.value = ''
+      if (dashGalleryRef.current) dashGalleryRef.current.value = ''
     }
   }
 
@@ -546,7 +549,7 @@ export function LiveSetupPage() {
   }
 
   if (pageState === 'error') {
-    return <ErrorScreen code={errorCode ?? 'server_error'} />
+    return <ErrorScreen code={errorCode ?? 'server_error'} onRetry={() => { setPageState('loading'); void loadData() }} />
   }
 
   const d = guestData!
@@ -596,7 +599,7 @@ export function LiveSetupPage() {
 
     return (
       <div className="min-h-screen bg-gray-50 pb-12">
-        <div className="max-w-xl mx-auto px-4 pt-8 space-y-4">
+        <div className="max-w-2xl mx-auto px-4 pt-8 space-y-4">
 
           <div className="flex justify-center pb-2">
             <img src="/logo-pdf.png" alt="Kart Connect" className="h-14 object-contain" />
@@ -641,17 +644,18 @@ export function LiveSetupPage() {
           )}
 
           {d.previous_setup && (
-            <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-yellow-50 border border-yellow-200">
+            <div className="flex items-center gap-3 px-4 py-3 rounded-2xl bg-yellow-50 border border-yellow-200">
+              <div className="w-2 h-2 rounded-full bg-yellow-400 flex-shrink-0" />
               <div>
-                <p className="text-sm font-semibold text-gray-800">Previous setup found</p>
-                <p className="text-xs text-gray-500 mt-0.5">Load {d.driver_name}'s last known setup as a starting point for any session.</p>
+                <p className="text-sm font-semibold text-gray-800">Previous setup ready</p>
+                <p className="text-xs text-gray-500 mt-0.5">{d.driver_name}'s last setup will be pre-loaded when you open any session.</p>
               </div>
             </div>
           )}
 
           <p className="text-xs font-semibold text-gray-400 uppercase tracking-widest px-1">Sessions</p>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {Array.from({ length: numSlots }, (_, i) => i + 1).map(slot => {
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+            {Array.from({ length: numSlots }, (_, i) => i + 1).map((slot, idx) => {
               const slotData   = d.slots[String(slot)]
               const submitted  = slotData?.submitted ?? false
               const inProgress = !!slotData?.setup && !submitted
@@ -663,27 +667,25 @@ export function LiveSetupPage() {
                   type="button"
                   onClick={() => openSlot(slot)}
                   className={[
-                    'rounded-2xl border p-4 text-left transition-all cursor-pointer',
-                    submitted
-                      ? 'border-green-200 bg-green-50'
-                      : inProgress
-                      ? 'border-yellow-200 bg-yellow-50'
-                      : 'border-gray-100 bg-white hover:border-gray-300 hover:shadow-sm',
+                    'w-full flex items-center justify-between px-5 py-4 text-left transition-colors cursor-pointer active:bg-gray-50',
+                    idx > 0 ? 'border-t border-gray-100' : '',
+                    submitted  ? 'bg-green-50/60'  : '',
+                    inProgress ? 'bg-yellow-50/60' : '',
                   ].join(' ')}
                 >
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">{label}</p>
+                  <span className="text-sm font-semibold text-gray-800">{label}</span>
                   {submitted ? (
-                    <div className="flex items-center gap-1.5 text-green-600 text-xs font-medium">
+                    <span className="flex items-center gap-1.5 text-green-600 text-xs font-semibold">
                       <CheckCircle2 size={13} /> Submitted
-                    </div>
+                    </span>
                   ) : inProgress ? (
-                    <div className="flex items-center gap-1.5 text-yellow-600 text-xs font-medium">
-                      <div className="w-2 h-2 rounded-full bg-yellow-400" /> In Progress
-                    </div>
+                    <span className="flex items-center gap-1.5 text-yellow-600 text-xs font-semibold">
+                      <div className="w-2 h-2 rounded-full bg-yellow-400 flex-shrink-0" /> In Progress
+                    </span>
                   ) : (
-                    <div className="flex items-center gap-1.5 text-gray-400 text-xs">
+                    <span className="flex items-center gap-1 text-gray-400 text-xs">
                       <Plus size={13} /> Start
-                    </div>
+                    </span>
                   )}
                 </button>
               )
@@ -697,7 +699,7 @@ export function LiveSetupPage() {
   // Setup form view
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
-      <div className="max-w-xl mx-auto px-4 pt-5 space-y-4">
+      <div className="max-w-2xl mx-auto px-4 pt-5 space-y-4">
 
         {/* Back nav + auto-save indicator */}
         <div className="flex items-center gap-2">
@@ -768,7 +770,7 @@ export function LiveSetupPage() {
                     onClick={loadPreviousSetup}
                     className="px-3 py-1 rounded-full bg-gray-800 text-white text-xs font-bold hover:bg-gray-700 transition-colors cursor-pointer"
                   >
-                    Load Previous Setup
+                    Reset to Previous Setup
                   </button>
                 </>
               )}
@@ -782,7 +784,7 @@ export function LiveSetupPage() {
           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
             {d.kart_make      && <><span className="text-gray-400">Make</span><span className="text-gray-800 font-medium">{d.kart_make}</span></>}
             {d.kart_model     && <><span className="text-gray-400">Model</span><span className="text-gray-800 font-medium">{d.kart_model}</span></>}
-            {d.chassis_number && <><span className="text-gray-400">Chassis #</span><span className="text-gray-800 font-mono text-xs">{d.chassis_number}</span></>}
+            {d.chassis_number && <><span className="text-gray-400">Chassis #</span><span className="text-gray-800 font-medium">{d.chassis_number}</span></>}
             {d.chassis_stiffness && <><span className="text-gray-400">Stiffness</span><span className="text-gray-800 font-medium">{d.chassis_stiffness}</span></>}
             {d.driver_class   && <><span className="text-gray-400">Class</span><span className="text-gray-800 font-medium">{d.driver_class}</span></>}
           </div>
@@ -808,62 +810,25 @@ export function LiveSetupPage() {
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 space-y-5">
           <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Post-Session Data</p>
 
-          {/* Best Lap Time */}
+          {/* Hot Tyre Pressures — first */}
           <div>
-            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Best Lap Time</label>
-            <input
-              type="text"
-              inputMode="decimal"
-              placeholder="e.g. 0.45.52"
-              value={currentSetup.best_lap_time ?? ''}
-              onChange={e => { setCurrentSetup(prev => ({ ...prev, best_lap_time: e.target.value || null })); setIsDirty(true) }}
-              className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-yellow-400"
-            />
-          </div>
-
-          {/* Hot Tyre Pressures */}
-          <div>
-            <p className="text-sm font-semibold text-gray-700 mb-3">Hot Tyre Pressures</p>
-            <button
-              type="button"
-              onClick={() => pressureFileRef.current?.click()}
-              disabled={scanningPressures}
-              className="w-full flex items-center justify-center gap-2 py-2.5 mb-4 rounded-xl border border-dashed border-yellow-400/60 text-yellow-600 text-xs font-bold uppercase tracking-wider hover:bg-yellow-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default"
-            >
-              {scanningPressures ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-yellow-500 border-t-transparent rounded-full animate-spin" />
-                  Scanning gauges…
-                </>
-              ) : (
-                <>
-                  <Camera size={14} />
-                  Scan Pressure Gauges
-                </>
-              )}
-            </button>
-            <input
-              ref={pressureFileRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="hidden"
-              onChange={e => { const f = e.target.files?.[0]; if (f) void handlePressureScanFile(f) }}
-            />
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Hot Tyre Pressures ({d.pressure_unit})</p>
             <div className="grid grid-cols-2 gap-3">
-              {(['FL', 'FR', 'RL', 'RR'] as const).map(corner => {
+              {(['FL', 'FR', 'RL', 'RR'] as const).map((corner, idx) => {
                 const key = `hot_pressure_${corner.toLowerCase()}` as keyof SetupFormData
                 return (
                   <div key={corner}>
                     <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{corner}</label>
                     <div className="relative">
                       <input
+                        ref={el => { hotPressureRefs.current[idx] = el }}
                         type="number"
                         step="0.01"
                         placeholder="0.00"
                         value={currentSetup[key] as number | '' ?? ''}
                         onChange={e => { setCurrentSetup(prev => ({ ...prev, [key]: e.target.value ? Number(e.target.value) : null })); setIsDirty(true) }}
-                        className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-800 pr-12 focus:outline-none focus:border-yellow-400"
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); hotPressureRefs.current[idx + 1]?.focus() } }}
+                        className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-800 pr-14 focus:outline-none focus:border-yellow-400"
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-400">{d.pressure_unit}</span>
                     </div>
@@ -873,27 +838,54 @@ export function LiveSetupPage() {
             </div>
           </div>
 
-          {/* Dashboard / Engine Data */}
+          {/* Best Lap Time + Dashboard Scan */}
           <div>
-            <p className="text-sm font-semibold text-gray-700 mb-3">Dashboard &amp; Engine Data</p>
-            <button
-              type="button"
-              onClick={() => dashFileRef.current?.click()}
-              disabled={scanningDash}
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-dashed border-yellow-400/60 text-yellow-600 text-xs font-bold uppercase tracking-wider hover:bg-yellow-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default"
-            >
-              {scanningDash ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-yellow-500 border-t-transparent rounded-full animate-spin" />
-                  Scanning dashboard…
-                </>
-              ) : (
-                <>
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Best Lap Time &amp; Dashboard</p>
+            <div className="mb-3">
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Best Lap Time</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="e.g. 0.45.52"
+                value={currentSetup.best_lap_time ?? ''}
+                onChange={e => { setCurrentSetup(prev => ({ ...prev, best_lap_time: e.target.value || null })); setIsDirty(true) }}
+                className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-yellow-400"
+              />
+            </div>
+            {scanningDash ? (
+              <div className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-dashed border-yellow-400/60 text-yellow-600 text-xs font-bold uppercase tracking-wider">
+                <span className="w-3.5 h-3.5 border-2 border-yellow-500 border-t-transparent rounded-full animate-spin" />
+                Scanning dashboard…
+              </div>
+            ) : hasCamera ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => dashFileRef.current?.click()}
+                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-dashed border-yellow-400/60 text-yellow-600 text-xs font-bold uppercase tracking-wider hover:bg-yellow-50 transition-colors cursor-pointer"
+                >
                   <Camera size={14} />
-                  Scan Dashboard
-                </>
-              )}
-            </button>
+                  Take Photo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => dashGalleryRef.current?.click()}
+                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-dashed border-yellow-400/60 text-yellow-600 text-xs font-bold uppercase tracking-wider hover:bg-yellow-50 transition-colors cursor-pointer"
+                >
+                  <Images size={14} />
+                  Camera Roll
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => dashGalleryRef.current?.click()}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-dashed border-yellow-400/60 text-yellow-600 text-xs font-bold uppercase tracking-wider hover:bg-yellow-50 transition-colors cursor-pointer"
+              >
+                <Images size={14} />
+                Choose from Gallery
+              </button>
+            )}
             <input
               ref={dashFileRef}
               type="file"
@@ -902,7 +894,13 @@ export function LiveSetupPage() {
               className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) void handleDashScanFile(f) }}
             />
-
+            <input
+              ref={dashGalleryRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={e => { const f = e.target.files?.[0]; if (f) void handleDashScanFile(f) }}
+            />
             <div className="mt-4 grid grid-cols-2 gap-3">
               {([
                 { label: 'Engine Temp Max',  unit: d.temp_unit  === 'f' ? '°F' : '°C', key: 'max_engine_temp_c'  },

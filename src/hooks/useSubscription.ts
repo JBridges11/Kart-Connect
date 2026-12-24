@@ -18,17 +18,12 @@ export function useSubscription() {
       .eq('user_id', user.id)
       .single()
 
-    if (error && error.code === 'PGRST116') {
-      // No row — create trial on first login
-      const { data: created } = await supabase
-        .from('subscriptions')
-        .insert({ user_id: user.id, trial_end: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString() })
-        .select()
-        .single()
-      setSubscription(created)
-    } else {
-      setSubscription(data)
+    if (error && error.code !== 'PGRST116') {
+      console.error('[useSubscription] fetch error:', error)
     }
+    // If no row exists the user has never subscribed — leave subscription null
+    // so ProtectedLayout redirects them to /subscribe to choose a plan.
+    setSubscription(error?.code === 'PGRST116' ? null : data)
     setLoading(false)
   }, [user])
 

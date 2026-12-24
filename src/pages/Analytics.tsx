@@ -1,6 +1,9 @@
 import { useState, useMemo, useRef } from 'react'
 import { Search, X, Download } from 'lucide-react'
-import { Document, Page } from 'react-pdf'
+import { Document, Page, pdfjs } from 'react-pdf'
+import 'react-pdf/dist/Page/AnnotationLayer.css'
+import 'react-pdf/dist/Page/TextLayer.css'
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString()
 import { supabase } from '@/lib/supabase'
 import { PageWrapper } from '@/components/layout/PageWrapper'
 import { Card, Select } from '@/components/ui'
@@ -9,40 +12,59 @@ import { useSessions } from '@/hooks/useSessions'
 import { useSubscription } from '@/hooks/useSubscription'
 import { useTeamBranding } from '@/hooks/useTeamBranding'
 import { lapMsToString } from '@/lib/formatters'
-
 const MEDALS = ['🥇', '🥈', '🥉']
+
+const WEATHER_EMOJI: Record<string, string> = {
+  'Sunny': '☀️', 'Light Sun': '🌤️', 'Overcast': '☁️',
+  'Light Rain': '🌦️', 'Rain': '🌧️', 'Heavy Rain': '⛈️', 'Snow': '❄️',
+}
+
+function fmtTemp(c: number | null): string {
+  if (c == null) return ''
+  const unit = (localStorage.getItem('kc_temp_unit') ?? 'c') as 'c' | 'f'
+  return unit === 'f' ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°C`
+}
 
 export function AnalyticsPage() {
   const [downloadingId, setDownloadingId]   = useState<string | null>(null)
   const [previewUrl, setPreviewUrl]         = useState<string | null>(null)
   const [previewFilename, setPreviewFilename] = useState<string>('')
   const [numPages, setNumPages]             = useState(1)
+  const [pdfError, setPdfError]             = useState<string | null>(null)
   const { branding } = useTeamBranding()
 
   async function getOrBuildPdf(sessionId: string) {
     setDownloadingId(sessionId)
-    const [{ data: session }, { data: setup }, { data: lapTimes }, { data: changes }] = await Promise.all([
-      supabase.from('sessions').select('*, track:tracks(name, country), kart:karts(*)').eq('id', sessionId).single(),
-      supabase.from('setups').select('*').eq('session_id', sessionId).single(),
-      supabase.from('lap_times').select('*').eq('session_id', sessionId).order('lap_number'),
-      supabase.from('setup_changes').select('*').eq('session_id', sessionId).order('created_at'),
-    ])
-    setDownloadingId(null)
-    if (!session) return null
-    const laps = lapTimes ?? []
-    const bestLap = laps.length ? laps.reduce((a, b) => a.lap_time_ms < b.lap_time_ms ? a : b) : null
-    const { generateSessionPDFUrl } = await import('@/components/SessionPDF')
-    return generateSessionPDFUrl({
-      session: session as any,
-      setup: setup ?? null,
-      lapTimes: laps,
-      changes: changes ?? [],
-      bestLap,
-      teamName: branding.team_name,
-      teamLogoUrl: branding.logo_url,
-      teamPrimaryColor: branding.primary_color,
-      teamSecondaryColor: branding.secondary_color,
-    })
+    setPdfError(null)
+    try {
+      const [{ data: session }, { data: setup }, { data: lapTimes }, { data: changes }] = await Promise.all([
+        supabase.from('sessions').select('*, track:tracks(name, country), kart:karts(*)').eq('id', sessionId).single(),
+        supabase.from('setups').select('*').eq('session_id', sessionId).single(),
+        supabase.from('lap_times').select('*').eq('session_id', sessionId).order('lap_number'),
+        supabase.from('setup_changes').select('*').eq('session_id', sessionId).order('created_at'),
+      ])
+      if (!session) return null
+      const laps = lapTimes ?? []
+      const bestLap = laps.length ? laps.reduce((a, b) => a.lap_time_ms < b.lap_time_ms ? a : b) : null
+      const { generateSessionPDFUrl } = await import('@/components/SessionPDF')
+      return await generateSessionPDFUrl({
+        session: session as any,
+        setup: setup ?? null,
+        lapTimes: laps,
+        changes: changes ?? [],
+        bestLap,
+        teamName: branding.team_name,
+        teamLogoUrl: branding.logo_url,
+        teamPrimaryColor: branding.primary_color,
+        teamSecondaryColor: branding.secondary_color,
+      })
+    } catch (err) {
+      console.error('PDF generation failed:', err)
+      setPdfError('PDF failed to generate. Please refresh the page and try again.')
+      return null
+    } finally {
+      setDownloadingId(null)
+    }
   }
 
   async function handlePreview(sessionId: string) {
@@ -119,7 +141,8 @@ export function AnalyticsPage() {
   // Leaderboard: every session ranked by best lap per track+class (team tiers only)
   const leaderboard = useMemo(() => {
     if (!isTeam) return []
-    const groups: Record<string, Record<string, { driverName: string; bestMs: number; sessionId: string }[]>> = {}
+    type Entry = { driverName: string; bestMs: number; sessionId: string; airTempC: number | null; weatherDesc: string | null; conditions: string | null }
+    const groups: Record<string, Record<string, Entry[]>> = {}
     for (const s of sessions) {
       if (!s.best_lap_time_ms || !s.kart) continue
       const driverName = s.kart.driver_name ?? s.kart.nickname
@@ -127,7 +150,14 @@ export function AnalyticsPage() {
       const trackName  = s.track?.name ?? 'Unknown Track'
       if (!groups[trackName]) groups[trackName] = {}
       if (!groups[trackName][kartClass]) groups[trackName][kartClass] = []
-      groups[trackName][kartClass].push({ driverName, bestMs: s.best_lap_time_ms, sessionId: s.id })
+      groups[trackName][kartClass].push({
+        driverName,
+        bestMs: s.best_lap_time_ms,
+        sessionId: s.id,
+        airTempC: s.air_temp_c ?? null,
+        weatherDesc: s.weather_description ?? null,
+        conditions: s.conditions ?? null,
+      })
     }
     for (const track of Object.values(groups)) {
       for (const cls of Object.values(track)) {
@@ -240,13 +270,22 @@ export function AnalyticsPage() {
                         <div key={className}>
                           <p className="text-xs font-heading font-bold text-text-muted uppercase mb-2">{className}</p>
                           <div className="space-y-1">
-                            {drivers.map(({ driverName, bestMs, sessionId }, i) => (
+                            {drivers.map(({ driverName, bestMs, sessionId, airTempC, weatherDesc, conditions }, i) => (
                               <div key={driverName} className="flex items-center justify-between py-1.5 px-2 rounded bg-bg-elevated">
                                 <div className="flex items-center gap-2">
-                                  <span className="text-sm w-5 text-center">
+                                  <span className="text-sm w-5 text-center flex-shrink-0">
                                     {i < 3 ? MEDALS[i] : <span className="text-text-muted font-mono text-xs">#{i + 1}</span>}
                                   </span>
-                                  <span className="text-sm text-text-primary">{driverName}</span>
+                                  <div>
+                                    <span className="text-sm text-text-primary">{driverName}</span>
+                                    {(weatherDesc || airTempC != null || conditions) && (
+                                      <p className="text-[10px] text-text-muted mt-0.5 flex items-center gap-1">
+                                        {weatherDesc && <span>{WEATHER_EMOJI[weatherDesc] ?? '🌡️'}</span>}
+                                        {airTempC != null && <span>{fmtTemp(airTempC)}</span>}
+                                        {conditions && <span>· {conditions.charAt(0).toUpperCase() + conditions.slice(1)}</span>}
+                                      </p>
+                                    )}
+                                  </div>
                                 </div>
                                 <div className="flex items-center gap-3">
                                   <button
@@ -330,6 +369,14 @@ export function AnalyticsPage() {
       </div>
     </PageWrapper>
 
+    {/* PDF error toast */}
+    {pdfError && (
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-red-600 text-white text-sm px-4 py-2 rounded shadow-lg flex items-center gap-3">
+        <span>{pdfError}</span>
+        <button onClick={() => setPdfError(null)} className="ml-1 font-bold opacity-80 hover:opacity-100 cursor-pointer">✕</button>
+      </div>
+    )}
+
     {/* PDF Preview modal */}
     {previewUrl && (
       <div className="fixed inset-0 z-50 flex flex-col bg-black/80">
@@ -356,7 +403,9 @@ export function AnalyticsPage() {
           <Document
             file={previewUrl}
             onLoadSuccess={({ numPages: n }) => setNumPages(n)}
+            onLoadError={(err) => { console.error('PDF load error:', err); setPdfError('Could not display PDF. Try saving it instead.') }}
             loading={<p className="text-white text-sm">Loading…</p>}
+            error={<p className="text-red-300 text-sm">Failed to load PDF viewer.</p>}
           >
             {Array.from({ length: numPages }, (_, i) => (
               <Page key={i + 1} pageNumber={i + 1} width={Math.min(window.innerWidth - 48, 800)} className="shadow-2xl mb-4" />

@@ -71,6 +71,7 @@ export function SessionDetailPage() {
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
   const [pdfFilename, setPdfFilename] = useState('session.pdf')
   const [pdfNumPages, setPdfNumPages] = useState(1)
+  const [pdfError, setPdfError] = useState<string | null>(null)
   const [changeOpen, setChangeOpen] = useState(false)
   const [changeDesc, setChangeDesc] = useState('')
   const [lapDelta, setLapDelta] = useState('')
@@ -633,6 +634,7 @@ export function SessionDetailPage() {
   async function openPDFPreview() {
     if (!session) return
     setExporting(true)
+    setPdfError(null)
     try {
       const { generateSessionPDFUrl } = await import('@/components/SessionPDF')
       const result = await generateSessionPDFUrl({
@@ -646,6 +648,9 @@ export function SessionDetailPage() {
       setPdfPreviewUrl(result.url)
       setPdfFilename(result.filename)
       setShowPDFPreview(true)
+    } catch (err) {
+      console.error('PDF generation failed:', err)
+      setPdfError('PDF failed to generate. Please refresh the page and try again.')
     } finally {
       setExporting(false)
     }
@@ -1407,6 +1412,14 @@ export function SessionDetailPage() {
         )}
       </Modal>
 
+      {/* PDF error toast */}
+      {pdfError && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-red-600 text-white text-sm px-4 py-2 rounded shadow-lg flex items-center gap-3">
+          <span>{pdfError}</span>
+          <button onClick={() => setPdfError(null)} className="ml-1 font-bold opacity-80 hover:opacity-100 cursor-pointer">✕</button>
+        </div>
+      )}
+
       {/* PDF Preview modal */}
       {showPDFPreview && pdfPreviewUrl && (
         <div className="fixed inset-0 z-50 flex flex-col bg-black/80">
@@ -1428,7 +1441,9 @@ export function SessionDetailPage() {
             <Document
               file={pdfPreviewUrl}
               onLoadSuccess={({ numPages: n }) => setPdfNumPages(n)}
+              onLoadError={(err) => { console.error('PDF load error:', err); setPdfError('Could not display PDF. Try saving it instead.') }}
               loading={<p className="text-white text-sm">Loading pages…</p>}
+              error={<p className="text-red-300 text-sm px-6 text-center">Failed to load PDF viewer. Use Save PDF to download it directly.</p>}
             >
               {Array.from({ length: pdfNumPages }, (_, i) => (
                 <Page

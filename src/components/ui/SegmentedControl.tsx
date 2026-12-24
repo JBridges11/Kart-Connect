@@ -15,7 +15,7 @@ export function SegmentedControl({ options, value, onChange, label, className = 
   return (
     <div className="flex flex-col gap-1">
       {label && (
-        <span className="font-heading text-xs uppercase tracking-wider text-text-muted">
+        <span className="font-heading text-xs font-bold uppercase tracking-wider text-text-muted">
           {label}
         </span>
       )}

@@ -8,14 +8,15 @@ const corsHeaders = {
 function lapTimeToMs(s: string | null | undefined): number | null {
   if (!s) return null
   const clean = s.trim()
-  // Accept 0.00.00 (preferred) or 0:00.00 (legacy) — M[.:]SS.cc
-  const match = clean.match(/^(\d+)[.:](\d{2})\.(\d{2})$/)
+  // Accept M[.:]SS.cc (centiseconds) or M[.:]SS.mmm (milliseconds, from dashboard scan AI)
+  const match = clean.match(/^(\d+)[.:](\d{2})\.(\d{2,3})$/)
   if (match) {
-    const mins   = parseInt(match[1], 10)
-    const secs   = parseInt(match[2], 10)
-    const centis = parseInt(match[3], 10)
-    if (isNaN(mins) || isNaN(secs) || isNaN(centis)) return null
-    return mins * 60000 + secs * 1000 + centis * 10
+    const mins = parseInt(match[1], 10)
+    const secs = parseInt(match[2], 10)
+    const sub  = parseInt(match[3], 10)
+    if (isNaN(mins) || isNaN(secs) || isNaN(sub)) return null
+    const subMs = match[3].length === 2 ? sub * 10 : sub
+    return mins * 60000 + secs * 1000 + subMs
   }
   return null
 }

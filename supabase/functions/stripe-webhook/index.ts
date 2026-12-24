@@ -321,9 +321,16 @@ serve(async (req) => {
       const priceId = sub.items?.data?.[0]?.price?.id ?? null
       const PRICE_TIER: Record<string, string> = {}
       ;([
-        ['STRIPE_PRICE_ID_PRIVATEER', 'privateer'],
-        ['STRIPE_PRICE_ID_TEAM',      'team'],
-        ['STRIPE_PRICE_ID_PRO_TEAM',  'pro_team'],
+        ['STRIPE_PRICE_ID_PRIVATEER',         'privateer'],
+        ['STRIPE_PRICE_ID_TEAM',              'team'],
+        ['STRIPE_PRICE_ID_PRO_TEAM',          'pro_team'],
+        ['STRIPE_PRICE_ID_PRIVATEER_ANNUAL',  'privateer'],
+        ['STRIPE_PRICE_ID_TEAM_ANNUAL',       'team'],
+        ['STRIPE_PRICE_ID_PRO_TEAM_ANNUAL',   'pro_team'],
+        // Old archived annual price IDs — existing subscribers still resolve correctly
+        ['STRIPE_PRICE_ID_PRIVATEER_ANNUAL_OLD', 'privateer'],
+        ['STRIPE_PRICE_ID_TEAM_ANNUAL_OLD',       'team'],
+        ['STRIPE_PRICE_ID_PRO_TEAM_ANNUAL_OLD',   'pro_team'],
       ] as [string, string][]).forEach(([envKey, tier]) => {
         const val = Deno.env.get(envKey)
         if (val) PRICE_TIER[val] = tier
@@ -393,9 +400,9 @@ serve(async (req) => {
 
           // Static price labels — kept in sync with Stripe product prices
           const PLAN_PRICE_LABELS: Record<string, Record<string, string>> = {
-            privateer: { month: '£12.99/month', year: '£129.99/year' },
-            team:      { month: '£29.99/month', year: '£299.99/year' },
-            pro_team:  { month: '£49.99/month', year: '£499.99/year' },
+            privateer: { month: '£12.99', year: '£84.99' },
+            team:      { month: '£29.99', year: '£149.99' },
+            pro_team:  { month: '£49.99', year: '£199.99' },
           }
 
           const oldPrice    = PLAN_PRICE_LABELS[oldTier]?.[interval] ?? ''

@@ -13,6 +13,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { LANGUAGES } from '@/i18n'
 import { supabase } from '@/lib/supabase'
+import { clearUserData } from '@/lib/clearUserData'
 import { useSubscription } from '@/hooks/useSubscription'
 import { useTeamBranding } from '@/hooks/useTeamBranding'
 import { isNative } from '@/lib/native'
@@ -24,18 +25,21 @@ const BILLING_TIERS = [
     id: 'privateer' as const,
     name: 'Privateer',
     monthlyPrice: '£12.99',
+    annualPrice:  '£84.99',
     features: ['Single driver, single kart', 'Full setup logging', 'Dashboard scanner', 'All analysis features', 'PDF exports'],
   },
   {
     id: 'team' as const,
     name: 'Team',
     monthlyPrice: '£29.99',
+    annualPrice:  '£149.99',
     features: ['Up to 5 drivers', 'Multi-kart management', 'Team manager view', 'All Privateer features'],
   },
   {
     id: 'pro_team' as const,
     name: 'Pro Team',
     monthlyPrice: '£49.99',
+    annualPrice:  '£199.99',
     features: ['Up to 30 drivers', 'Priority support', 'White-label branding & logo', 'All Team features'],
   },
 ]
@@ -111,7 +115,7 @@ export function SettingsPage() {
   const location  = useLocation()
   const { user }  = useAuth()
   const { language, setLanguage, t } = useLanguage()
-  const { subscription, tier, trialDaysLeft } = useSubscription()
+  const { subscription, tier, trialDaysLeft, refetch: refetchSubscription } = useSubscription()
   const { branding, save: saveBranding, uploadLogo, uploadLogoDark } = useTeamBranding()
 // ── Accordion open state — persisted to sessionStorage so a mid-save auth
   //    state change (which remounts this component) doesn't collapse everything
@@ -410,6 +414,47 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
   const [portalLoading, setPortalLoading] = useState(false)
   const [portalError,   setPortalError]   = useState<string | null>(null)
 
+  // ── Switch to annual ──────────────────────────────────────────────────────
+  const [annualEligibility, setAnnualEligibility] = useState<{
+    eligible: boolean
+    reason?: string
+    tier?: string
+    annualPrice?: number
+    monthlyCost?: number
+    annualSaving?: number
+    savingPct?: number
+  } | null>(null)
+  const [switchModal,   setSwitchModal]   = useState(false)
+  const [switching,     setSwitching]     = useState(false)
+  const [switchError,   setSwitchError]   = useState<string | null>(null)
+  const [switchSuccess, setSwitchSuccess] = useState(false)
+
+  useEffect(() => {
+    if (subscription?.status !== 'active' || isNative) return
+    void supabase.functions.invoke('switch-to-annual', { body: { action: 'check' } })
+      .then(({ data }) => { if (data) setAnnualEligibility(data) })
+  }, [subscription?.status])
+
+  async function handleSwitchToAnnual() {
+    setSwitching(true)
+    setSwitchError(null)
+    const { data, error } = await supabase.functions.invoke('switch-to-annual', { body: { action: 'switch' } })
+    setSwitching(false)
+    // FunctionsHttpError wraps the actual message — try to extract from body first
+    let errMsg: string | undefined
+    if (error) {
+      try { const body = await (error as { context?: Response }).context?.json?.(); errMsg = body?.error ?? error.message } catch { errMsg = error.message }
+    }
+    if (errMsg || !data?.success) {
+      setSwitchError(errMsg ?? data?.error ?? 'Something went wrong. Please try again.')
+      return
+    }
+    setSwitchModal(false)
+    setSwitchSuccess(true)
+    setAnnualEligibility({ eligible: false })
+    void refetchSubscription()
+  }
+
   async function openBillingPortal() {
     setPortalLoading(true)
     setPortalError(null)
@@ -470,6 +515,7 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
 
   async function signOut() {
     setSigningOut(true)
+    await clearUserData()
     await supabase.auth.signOut()
     navigate('/login')
   }
@@ -484,6 +530,7 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
       // then deletes the auth record.
       const { error: fnErr } = await supabase.functions.invoke('delete-account', {})
       if (fnErr) throw fnErr
+      await clearUserData()
       await supabase.auth.signOut()
       await new Promise(resolve => setTimeout(resolve, 3000))
       navigate('/login')
@@ -818,16 +865,27 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
                     {BILLING_TIERS.find(t => t.id === tier)?.name ?? 'Free Trial'}
                   </p>
                   {/* Hide price on native — no in-app pricing allowed */}
-                  {!isNative && (
-                    <p className="font-mono text-lg text-accent-primary font-semibold leading-none mt-0.5">
-                      {BILLING_TIERS.find(t => t.id === tier)?.monthlyPrice ?? 'Free'}
-                      {tier && <span className="text-xs text-text-muted font-sans ml-1">/ month</span>}
-                    </p>
+                  {!isNative && (() => {
+                    const isAnnual = annualEligibility?.reason === 'already_annual'
+                    const bt = BILLING_TIERS.find(t => t.id === tier)
+                    return (
+                      <p className="font-mono text-lg text-accent-primary font-semibold leading-none mt-0.5">
+                        {isAnnual ? (bt?.annualPrice ?? 'Free') : (bt?.monthlyPrice ?? 'Free')}
+                        {tier && <span className="text-xs text-text-muted font-sans ml-1">{isAnnual ? '/ year' : '/ month'}</span>}
+                      </p>
+                    )
+                  })()}
+                </div>
+                <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded bg-accent-primary/20 text-accent-primary border border-accent-primary/30 font-heading uppercase tracking-wide">
+                    Current Plan
+                  </span>
+                  {annualEligibility?.reason === 'already_annual' && (
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-green-500/20 text-green-400 border border-green-500/30 font-heading uppercase tracking-wide">
+                      Annual
+                    </span>
                   )}
                 </div>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded bg-accent-primary/20 text-accent-primary border border-accent-primary/30 font-heading uppercase tracking-wide flex-shrink-0">
-                  Current Plan
-                </span>
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                 {subscription?.status === 'trialing' ? (
@@ -844,6 +902,28 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
                 )}
               </div>
             </div>
+
+            {/* Switch to annual card — monthly subscribers only */}
+            {!isNative && annualEligibility?.eligible && (
+              <div className="rounded-card border border-green-500/40 bg-green-500/5 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-heading font-bold text-sm text-text-primary">
+                      Switch to annual and save £{annualEligibility.annualSaving?.toFixed(2)} ({annualEligibility.savingPct}%)
+                    </p>
+                    <p className="text-xs text-text-muted mt-1">
+                      £{annualEligibility.annualPrice}/year instead of £{((annualEligibility.monthlyCost ?? 0) * 12).toFixed(2)}/year
+                    </p>
+                  </div>
+                  <Button size="sm" onClick={() => setSwitchModal(true)} className="flex-shrink-0">
+                    Switch to Annual
+                  </Button>
+                </div>
+                {switchSuccess && (
+                  <p className="text-xs text-green-400 mt-2 font-semibold">✓ Switched to annual billing</p>
+                )}
+              </div>
+            )}
 
             {/* Billing portal button — web only */}
             {!isNative && (
@@ -1014,6 +1094,54 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
         onCancel={() => setConfirmModalOpen(false)}
         onConfirmed={() => { setConfirmModalOpen(false); void executeSaveProfile() }}
       />
+
+      {switchModal && annualEligibility?.eligible && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+          onClick={e => { if (e.target === e.currentTarget) { setSwitchModal(false); setSwitchError(null) } }}
+        >
+          <div className="bg-bg-card rounded-card border border-border-color w-full max-w-md p-6 shadow-xl">
+            <h3 className="font-heading font-bold text-base text-text-primary mb-4">
+              Switch to Annual Billing
+            </h3>
+            <div className="space-y-3 text-sm text-text-primary mb-5">
+              <p>
+                You'll be switched to{' '}
+                <strong>{BILLING_TIERS.find(t => t.id === tier)?.name} Annual</strong> at{' '}
+                <strong>£{annualEligibility.annualPrice}/year</strong>.
+              </p>
+              <ul className="space-y-2 text-text-muted">
+                <li className="flex items-start gap-2">
+                  <span className="text-green-400 mt-0.5 flex-shrink-0">✓</span>
+                  You'll be charged today, less credit for the unused portion of your current billing period
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-green-400 mt-0.5 flex-shrink-0">✓</span>
+                  Your existing billing date is preserved — the annual cycle renews from that date
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-green-400 mt-0.5 flex-shrink-0">✓</span>
+                  Your plan and features stay exactly the same
+                </li>
+              </ul>
+            </div>
+            {switchError && <p className="text-xs text-red-400 mb-3">{switchError}</p>}
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => { setSwitchModal(false); setSwitchError(null) }}
+                disabled={switching}
+                className="flex-1 px-4 py-2 rounded-card border border-border-color text-sm font-semibold text-text-muted hover:text-text-primary transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <Button size="sm" onClick={() => void handleSwitchToAnnual()} loading={switching} className="flex-1">
+                Confirm Switch
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {deleteModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">

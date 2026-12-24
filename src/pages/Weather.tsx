@@ -41,7 +41,7 @@ function PrecipForecastChart({ slots }: { slots: PrecipSlot[] }) {
 
   return (
     <div className="space-y-2">
-      <p className={`text-sm font-semibold ${summaryColor}`}>{summary}</p>
+      {firstRain && <p className={`text-sm font-semibold ${summaryColor}`}>{summary}</p>}
       <div className="flex items-end gap-px" style={{ height: 56 }}>
         {slots.map((slot) => {
           const pct = slot.mm < 0.05 ? 3 : Math.max(5, (slot.mm / maxMm) * 52)
@@ -146,9 +146,25 @@ export function WeatherPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coordKey])
 
-  const minutesUntilRain = forecast?.minutesUntilRain ?? null
+  // Derive rain timing from precipTimeline (15-min slots) so it always matches the chart
+  const timelineFirstRain = precipTimeline.find(s => s.mm >= 0.1)
+  const timelineMinutesUntilRain = timelineFirstRain
+    ? precipTimeline.indexOf(timelineFirstRain) * 15
+    : null
+
+  // Use the most pessimistic estimate: if either source says rain is coming, show it
+  const minutesUntilRain = (() => {
+    const a = forecast?.minutesUntilRain ?? null
+    const b = timelineMinutesUntilRain
+    if (a !== null && b !== null) return Math.min(a, b)
+    return a ?? b
+  })()
+
   // Also flag as raining when current weather code indicates precipitation (drizzle = 51+, rain = 61+)
-  const currentlyRaining = (forecast?.currentlyRaining ?? false) || ((weather?.code ?? 0) >= 51)
+  const currentlyRaining =
+    (forecast?.currentlyRaining ?? false) ||
+    (precipTimeline[0]?.mm ?? 0) >= 0.1 ||
+    ((weather?.code ?? 0) >= 51)
 
   return (
     <PageWrapper title="Weather Radar">

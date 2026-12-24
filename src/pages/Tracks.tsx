@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, MapPin, Search, Trash2, Check, Pencil } from 'lucide-react'
 import { PageWrapper } from '@/components/layout/PageWrapper'
@@ -10,6 +10,10 @@ import { supabase } from '@/lib/supabase'
 import { lapMsToString } from '@/lib/formatters'
 import { fetchWeatherForTrack, weatherEmoji, weatherLabel, type CurrentWeather } from '@/lib/weather'
 import type { Track } from '@/types'
+import kartTracksRaw from '@/data/kartTracks.json'
+
+type KartTrack = { n: string; lat: number; lon: number; cc?: string; city?: string }
+const kartTracks = kartTracksRaw as KartTrack[]
 
 export function TrackWeather({ lat, lng, location, name }: { lat: number | null; lng: number | null; location: string | null; name: string }) {
   const [weather, setWeather] = useState<CurrentWeather | null>(null)
@@ -62,6 +66,69 @@ export function TracksPage() {
   const [locationResults, setLocationResults] = useState<Array<{ label: string; lat: number; lng: number }>>([])
   const [locationPicked, setLocationPicked]   = useState<string | null>(null)
 
+  const [trackQuery, setTrackQuery]   = useState('')
+  const [trackDropOpen, setTrackDropOpen] = useState(false)
+  const trackInputRef = useRef<HTMLInputElement>(null)
+
+  const trackResults = useMemo(() => {
+    const q = trackQuery.trim().toLowerCase()
+    if (q.length < 1 || kartTracks.length === 0) return []
+    return kartTracks.filter(t => t.n.toLowerCase().includes(q)).slice(0, 8)
+  }, [trackQuery])
+
+  const [autoFilling, setAutoFilling] = useState(false)
+
+  function pickTrack(t: KartTrack) {
+    setForm(f => ({ ...f, name: t.n, country: t.cc ?? '', lat: t.lat, lng: t.lon }))
+    setTrackQuery(t.n)
+    setTrackDropOpen(false)
+    setLocationResults([])
+    const locLabel = [t.city, t.cc].filter(Boolean).join(', ')
+    setLocationQuery(locLabel)
+    setLocationPicked(locLabel || null)
+    void autoFillLocation(t)
+  }
+
+  // The track database has exact coordinates but usually no address, so
+  // reverse-geocode them to fill in Country and Location automatically.
+  async function autoFillLocation(t: KartTrack) {
+    setAutoFilling(true)
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?lat=${t.lat}&lon=${t.lon}&format=json&zoom=14&addressdetails=1&accept-language=en`
+      )
+      if (!res.ok) return
+      const data = await res.json() as {
+        display_name?: string
+        address?: Record<string, string>
+      }
+      const a = data.address ?? {}
+      const town = t.city ?? a.town ?? a.city ?? a.village ?? a.hamlet ?? a.suburb ?? a.municipality ?? ''
+      const region = a.county ?? a.state_district ?? a.state ?? ''
+      const country = a.country ?? ''
+      const short = [town, region, country].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(', ')
+
+      // Only apply if the user hasn't picked a different track in the meantime
+      setForm(f => {
+        if (f.name !== t.n || f.lat !== t.lat || f.lng !== t.lon) return f
+        return {
+          ...f,
+          // Replace an empty box or the bare OSM code ("GB") with the full country name
+          country: !f.country?.trim() || f.country === (t.cc ?? '') ? (country || f.country) : f.country,
+          location: data.display_name ?? (short || null),
+        }
+      })
+      if (short) {
+        setLocationQuery(q => (q === '' || q === [t.city, t.cc].filter(Boolean).join(', ') ? short : q))
+        setLocationPicked(short)
+      }
+    } catch {
+      // Network failure — the coordinates are still saved, so weather still works
+    } finally {
+      setAutoFilling(false)
+    }
+  }
+
   // Delete selection
   const [selecting, setSelecting]           = useState(false)
   const [selectedTracks, setSelectedTracks] = useState<string[]>([])
@@ -104,6 +171,8 @@ export function TracksPage() {
     setLocationQuery('')
     setLocationResults([])
     setLocationPicked(null)
+    setTrackQuery('')
+    setTrackDropOpen(false)
     setOpen(true)
   }
 
@@ -121,6 +190,8 @@ export function TracksPage() {
     setLocationQuery('')
     setLocationResults([])
     setLocationPicked(track.location ? shortLocation(track.location) : null)
+    setTrackQuery(track.name)
+    setTrackDropOpen(false)
     setOpen(true)
   }
 
@@ -130,6 +201,8 @@ export function TracksPage() {
     setForm(blankForm())
     setLocationQuery('')
     setLocationResults([])
+    setTrackQuery('')
+    setTrackDropOpen(false)
     setLocationPicked(null)
   }
 
@@ -338,12 +411,43 @@ export function TracksPage() {
 
       <Modal isOpen={open} onClose={resetModal} title={editingId ? 'Edit Track' : 'Add Track'}>
         <div className="space-y-4">
-          <Input
-            label="Track Name *"
-            value={form.name ?? ''}
-            onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-            placeholder=""
-          />
+          {/* Track name with autocomplete from bundled OSM karting database */}
+          <div className="relative">
+            <p className="font-heading text-xs uppercase tracking-wider text-text-muted mb-1.5">
+              Track Name *
+            </p>
+            <input
+              ref={trackInputRef}
+              type="text"
+              value={trackQuery}
+              onChange={e => {
+                setTrackQuery(e.target.value)
+                setForm(f => ({ ...f, name: e.target.value }))
+                setTrackDropOpen(true)
+              }}
+              onFocus={() => { if (trackQuery.length >= 1) setTrackDropOpen(true) }}
+              onBlur={() => setTimeout(() => setTrackDropOpen(false), 150)}
+              placeholder={kartTracks.length > 0 ? 'Type to search track database…' : 'Track name…'}
+              className="w-full bg-bg-elevated border border-border-color rounded-card px-3 py-2 text-sm text-text-primary placeholder-text-muted outline-none focus:border-accent-primary/50 transition-colors"
+            />
+            {trackDropOpen && trackResults.length > 0 && (
+              <ul className="absolute z-50 left-0 right-0 mt-1 bg-bg-elevated border border-border-color rounded-card overflow-hidden shadow-lg">
+                {trackResults.map((t, i) => (
+                  <li key={i}>
+                    <button
+                      type="button"
+                      onMouseDown={() => pickTrack(t)}
+                      className="w-full text-left px-3 py-2 hover:bg-accent-primary/10 hover:text-accent-primary transition-colors border-b border-border-color last:border-b-0 flex items-baseline justify-between gap-2"
+                    >
+                      <span className="text-sm text-text-primary truncate">{t.n}</span>
+                      <span className="text-[10px] text-text-muted flex-shrink-0">{[t.city, t.cc].filter(Boolean).join(', ')}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
           <Input
             label="Country"
             value={form.country ?? ''}
@@ -395,8 +499,15 @@ export function TracksPage() {
               </ul>
             )}
 
+            {autoFilling && (
+              <p className="mt-1.5 text-xs text-text-muted flex items-center gap-1.5">
+                <span className="w-3 h-3 border-2 border-text-muted border-t-transparent rounded-full animate-spin" />
+                Finding track location…
+              </p>
+            )}
+
             {/* Confirmed pick */}
-            {locationPicked && (
+            {!autoFilling && locationPicked && (
               <div className="flex items-start gap-1.5 mt-2 text-xs text-green-500">
                 <MapPin size={12} className="flex-shrink-0 mt-0.5" />
                 <span className="text-text-muted">{locationPicked}</span>

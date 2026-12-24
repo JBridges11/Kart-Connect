@@ -13,7 +13,7 @@ export function PageWrapper({ title, action, leftContent, children, noPadding = 
   return (
     <div className="flex flex-col flex-1 min-w-0 min-h-0">
       <TopBar title={title} action={action} leftContent={leftContent} />
-      <main className={['flex-1 overflow-y-auto pb-20 md:pb-0', noPadding ? '' : 'p-4 md:p-6'].join(' ')}>
+      <main className={['flex-1 overflow-y-auto pb-20 md:pb-12', noPadding ? '' : 'p-4 md:p-6'].join(' ')}>
         {children}
       </main>
     </div>

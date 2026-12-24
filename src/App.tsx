@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
-import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider, Navigate, Outlet, useNavigate } from 'react-router-dom'
 import { App as CapApp } from '@capacitor/app'
+import { ShieldAlert, X } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { useSubscription } from '@/hooks/useSubscription'
 import { LanguageProvider } from '@/contexts/LanguageContext'
@@ -12,6 +13,7 @@ import { SubscriptionGate } from '@/components/SubscriptionGate'
 import { isNative } from '@/lib/native'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { BottomTabBar } from '@/components/layout/BottomTabBar'
+import { supabase } from '@/lib/supabase'
 
 import { LoginPage }                from '@/pages/Login'
 import { ResetPasswordPage }        from '@/pages/ResetPassword'
@@ -43,11 +45,69 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
   )
 }
 
+const MFA_DISMISS_KEY = 'kc_mfa_banner_dismissed'
+const MFA_DISMISS_TTL = 7 * 24 * 60 * 60 * 1000 // 7 days
+
+function MfaPromptBanner() {
+  const navigate = useNavigate()
+  const { subscription } = useSubscription()
+  const [show, setShow] = useState(false)
+
+  useEffect(() => {
+    const isTeamTier = subscription?.tier === 'team' || subscription?.tier === 'pro_team'
+    if (!isTeamTier) return
+    const dismissed = localStorage.getItem(MFA_DISMISS_KEY)
+    if (dismissed && Date.now() - Number(dismissed) < MFA_DISMISS_TTL) return
+
+    void supabase.auth.mfa.listFactors().then(({ data }) => {
+      const hasVerified =
+        data?.totp?.some(f => f.status === 'verified') ||
+        (data as { all?: { factor_type: string; status: string }[] }).all?.some(
+          f => f.factor_type === 'totp' && f.status === 'verified'
+        )
+      if (!hasVerified) setShow(true)
+    })
+  }, [subscription?.tier])
+
+  if (!show) return null
+
+  return (
+    <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 flex items-center justify-between gap-4 flex-shrink-0">
+      <div className="flex items-center gap-2 min-w-0">
+        <ShieldAlert size={13} className="text-amber-400 flex-shrink-0" />
+        <span className="text-xs text-amber-300 truncate">
+          Your team account has no two-factor authentication — anyone who gets your password can access all your drivers' data.
+        </span>
+      </div>
+      <div className="flex items-center gap-3 flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => navigate('/settings')}
+          className="text-xs text-amber-400 font-semibold hover:text-amber-300 transition-colors whitespace-nowrap"
+        >
+          Set up 2FA
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShow(false)
+            localStorage.setItem(MFA_DISMISS_KEY, String(Date.now()))
+          }}
+          className="text-amber-400/60 hover:text-amber-400 transition-colors"
+          aria-label="Dismiss"
+        >
+          <X size={12} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function ProtectedLayout() {
-  const { user, loading } = useAuth()
+  const { user, loading, isClearing } = useAuth()
   const { subscription, loading: subLoading } = useSubscription()
 
-  if (loading || subLoading) {
+  if (loading || subLoading || isClearing) {
     return (
       <div className="min-h-screen bg-bg-primary flex items-center justify-center">
         <div className="w-8 h-8 border-2 border-accent-primary border-t-transparent rounded-full animate-spin" />
@@ -67,16 +127,19 @@ function ProtectedLayout() {
   return (
     <div className="flex h-screen bg-bg-primary overflow-hidden">
       <Sidebar />
-      <Outlet />
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+        <MfaPromptBanner />
+        <Outlet />
+      </div>
       <BottomTabBar />
     </div>
   )
 }
 
 function AuthOnlyLayout() {
-  const { user, loading } = useAuth()
+  const { user, loading, isClearing } = useAuth()
 
-  if (loading) {
+  if (loading || isClearing) {
     return (
       <div className="min-h-screen bg-bg-primary flex items-center justify-center">
         <div className="w-8 h-8 border-2 border-accent-primary border-t-transparent rounded-full animate-spin" />

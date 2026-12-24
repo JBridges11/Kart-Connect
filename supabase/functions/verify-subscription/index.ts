@@ -22,17 +22,21 @@ serve(async (req) => {
       })
     }
 
-    let userId: string
-    try {
-      const payload = JSON.parse(atob(token.split('.')[1]))
-      userId = payload.sub
-      console.log('[verify] user:', userId)
-    } catch (e) {
-      console.error('[verify] JWT decode failed:', e)
+    // Verify the JWT cryptographically via Supabase — never trust the raw payload.
+    const userClient = createClient(
+      Deno.env.get('SUPABASE_URL')!,
+      Deno.env.get('SUPABASE_ANON_KEY')!,
+      { global: { headers: { Authorization: `Bearer ${token}` } } }
+    )
+    const { data: { user }, error: authErr } = await userClient.auth.getUser()
+    if (authErr || !user) {
+      console.error('[verify] JWT verification failed:', authErr?.message)
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
       })
     }
+    const userId = user.id
+    console.log('[verify] user:', userId)
 
     const adminClient = createClient(
       Deno.env.get('SUPABASE_URL')!,

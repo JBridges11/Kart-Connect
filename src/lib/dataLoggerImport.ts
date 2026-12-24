@@ -910,43 +910,65 @@ function headingAngleDiff(a: number, b: number): number {
  * Trim GPS points to end at the genuine S/F crossing — removing any departure-road
  * GPS that was recorded after the kart left the circuit.
  *
- * A clean racing lap has exactly 2 "near S/F" zone entries (start, end).
- * If 3+ zones are found the extra one is the departure-road re-entry; the lap
- * is trimmed to end at the GPS point closest to S/F inside zone index 1.
+ * Uses FAR_M hysteresis (must travel farM away before next zone counts) to avoid
+ * false zone triggers from GPS jitter near S/F.
+ *
+ * Handles two departure-road shapes:
+ *   Scenario B — departure road runs away from S/F without looping back:
+ *     last S/F zone ends well before GPS end → trim at last zone's closest S/F point.
+ *   Scenario C — departure road loops back close to S/F (3+ zones):
+ *     trim at second-to-last zone's closest S/F point.
  */
 export function trimLapToCircuit(
   pts: GpsPoint[],
   sfLat: number,
   sfLon: number,
   nearM = 40,
+  farM = 100,
 ): GpsPoint[] {
   if (pts.length === 0) return pts
+
+  // Detect S/F zones with hysteresis: after leaving a zone must travel farM before
+  // the next zone can start.  Prevents GPS jitter from creating spurious zone entries.
   const zones: { start: number; end: number }[] = []
-  let inZ = false, zSt = 0
+  let inZ = false, zSt = 0, awaitFar = false
   for (let i = 0; i < pts.length; i++) {
-    const near = haversineM(sfLat, sfLon, pts[i].lat, pts[i].lon) < nearM
-    if (!inZ && near) { inZ = true; zSt = i }
-    else if (inZ && !near) { inZ = false; zones.push({ start: zSt, end: i - 1 }) }
+    const d = haversineM(sfLat, sfLon, pts[i].lat, pts[i].lon)
+    if (awaitFar) { if (d > farM) awaitFar = false; continue }
+    if (!inZ && d < nearM) { inZ = true; zSt = i }
+    else if (inZ && d >= nearM) { inZ = false; zones.push({ start: zSt, end: i - 1 }); awaitFar = true }
   }
   if (inZ) zones.push({ start: zSt, end: pts.length - 1 })
-  if (zones.length < 3) return pts  // clean lap — nothing to trim
-  // zones[1] = end of racing circuit at S/F; zones[2+] = departure-road re-entry
-  let minD = Infinity, endIdx = zones[1].start
-  for (let i = zones[1].start; i <= zones[1].end; i++) {
-    const d = haversineM(sfLat, sfLon, pts[i].lat, pts[i].lon)
-    if (d < minD) { minD = d; endIdx = i }
+
+  if (zones.length === 0) return pts
+
+  const lastZone = zones[zones.length - 1]
+
+  // Scenario B: departure road goes south without returning to S/F zone.
+  // GPS continues well past the last zone.  Trim at the ENTRY of the last zone
+  // (not the closest point within it) so we exclude the ~40 m of main-straight GPS
+  // that the kart travels PAST S/F before the zone exits.
+  if (lastZone.end < pts.length - 15) {
+    return pts.slice(0, lastZone.start)
   }
-  return pts.slice(0, endIdx + 1)
+
+  // Scenario C: departure road loops back and re-enters S/F zone (3+ zones).
+  // Trim at the entry of the second-to-last zone (the actual racing-lap S/F approach).
+  if (zones.length >= 3) {
+    return pts.slice(0, zones[zones.length - 2].start)
+  }
+
+  return pts  // clean lap
 }
 
 export function detectLapsFromGps(
   points: GpsPoint[],
-  sfHint?: { lat: number; lon: number; headingDeg?: number }   // manual S/F override — skips auto-detection
+  sfHint?: { lat: number; lon: number; headingDeg?: number; nearM?: number }  // manual S/F override — skips auto-detection
 ): { lapGroups: GpsPoint[][]; crossings: number[] } {
   if (points.length < 50) return { lapGroups: [], crossings: [] }
 
   const SF_DETECT_M = 40  // radius for voting which GPS location is crossed most (S/F finder)
-  const NEAR_M = 40       // search window for crossing zone; 40 m tolerates cross-session GPS drift
+  const NEAR_M = sfHint?.nearM ?? 40  // search window for crossing zone
   const FAR_M  = 100      // must travel this far from S/F before next crossing can register
 
   // Find S/F: use manual hint if provided, otherwise score each candidate by
