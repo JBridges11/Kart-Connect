@@ -72,9 +72,21 @@ serve(async (req) => {
 
     const { data: sub } = await adminClient
       .from('subscriptions')
-      .select('stripe_customer_id, has_trialed')
+      .select('stripe_customer_id, has_trialed, status')
       .eq('user_id', userId)
       .single()
+
+    // Block checkout if the user already has a live subscription.
+    // past_due / unpaid: direct them to the Customer Portal to update their card.
+    // active / trialing: they already have a subscription.
+    const existingStatus = (sub as any)?.status as string | undefined
+    if (existingStatus && ['active', 'trialing', 'past_due', 'unpaid'].includes(existingStatus)) {
+      return new Response(JSON.stringify({
+        error: existingStatus === 'past_due' || existingStatus === 'unpaid'
+          ? 'Your subscription has a payment issue. Please update your payment method via Settings > Manage Subscription.'
+          : 'You already have an active subscription. Manage it via Settings > Manage Subscription.',
+      }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } })
+    }
 
     let customerId = sub?.stripe_customer_id as string | null
     const hasTrialed = !!(sub as any)?.has_trialed
@@ -88,7 +100,7 @@ serve(async (req) => {
       customerId = customer.id
       await adminClient
         .from('subscriptions')
-        .upsert({ user_id: userId, stripe_customer_id: customerId }, { onConflict: 'user_id' })
+        .upsert({ user_id: userId, stripe_customer_id: customerId, status: 'incomplete' }, { onConflict: 'user_id' })
     }
 
     // Only offer the trial once — if the DB flag is missing (old row) we also
@@ -110,18 +122,38 @@ serve(async (req) => {
     }
     console.log('[checkout] trial eligible:', trialEligible, '| hasTrialed flag:', hasTrialed)
 
+    const PRICE_LABELS: Record<string, Record<string, string>> = {
+      privateer: { month: '£12.99', year: '£84.99' },
+      team:      { month: '£29.99', year: '£149.99' },
+      pro_team:  { month: '£49.99', year: '£199.99' },
+    }
+    const PLAN_NAMES_LOCAL: Record<string, string> = {
+      privateer: 'Privateer', team: 'Team', pro_team: 'Pro Team',
+    }
+    const priceLabel    = PRICE_LABELS[tier]?.[interval] ?? ''
+    const planLabel     = PLAN_NAMES_LOCAL[tier] ?? tier
+    const intervalLabel = interval === 'year' ? 'year' : 'month'
+    const trialEndDisplay = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+      .toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+    const submitMsg = trialEligible
+      ? `Your 30-day free trial converts to ${planLabel} at ${priceLabel}/${intervalLabel} on ${trialEndDisplay}. Renews automatically until cancelled. Cancel any time via Settings > Manage Subscription.`
+      : `${planLabel} at ${priceLabel}/${intervalLabel}, renews automatically until cancelled. Cancel any time via Settings > Manage Subscription.`
+
     const origin = req.headers.get('origin') ?? 'http://localhost:5173'
 
     const session = await stripe.checkout.sessions.create({
       customer: customerId,
       mode: 'subscription',
-      payment_method_types: ['card'],
+      allowed_payment_method_types: ['card'],
       line_items: [{ price: priceId, quantity: 1 }],
       success_url: `${origin}/subscribe?subscription=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/subscribe`,
       subscription_data: {
         trial_period_days: trialEligible ? 30 : undefined,
         metadata: { supabase_user_id: userId, tier },
+      },
+      custom_text: {
+        submit: { message: submitMsg },
       },
     })
 

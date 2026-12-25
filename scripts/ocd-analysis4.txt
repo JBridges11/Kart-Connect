@@ -1,0 +1,36 @@
+Decoded file length: 2579011 bytes
+
+=== Decoded file: GPS lat as double BE (42.0-42.6) ===
+  @677290: lat=42.250980 lon=12.062745
+  @1111701: lat=42.250980 lon=11.562745
+  @1112541: lat=42.250980 lon=12.062745
+
+=== Decoded file: GPS lat as float32 BE (42.0-42.6) ===
+Total float32 GPS hits in decoded: 0
+
+=== Raw file: GPS lat as float32 BE at EVERY byte offset (42.0-42.6, lon 11.5-12.5) ===
+Total raw float32 GPS hits: 0
+
+=== First 128 bytes of decoded file (hex) ===
+  0: 20 1a 4f 43 44 42 69 6e 61 72 79 46 69 6c 65 20  | .OCDBinaryFile |
+  16: 23 20 14 20 03 20 28 49 6e 74 65 72 6e 61 6c 20  |# . . (Internal |
+  32: 54 65 6d 70 65 72 61 74 75 72 65 20 10 49 6e 74  |Temperature .Int|
+  48: 20 54 65 6d 70 20 02 20 20 20 20 20 20 01 20 0a  | Temp .      . .|
+  64: 20 20 20 20 20 20 20 20 20 20 ff 20 20 02 20 20  |          .  .  |
+  80: 20 20 20 20 0e 74 65 6d 70 28 30 29 20 20 20 20  |    .temp(0)    |
+  96: 20 03 20 20 20 e8 20 e9 20 ea 20 eb 20 ec 20 ed  | .   . . . . . .|
+  112: 20 ee 20 ef 20 f0 20 f1 20 f2 20 f3 20 f4 20 f5  | . . . . . . . .|
+
+Top 10 bytes in DECODED file:
+  0x20: 793060 (30.8%)
+  0x40: 158325 (6.1%)
+  0x80: 39723 (1.5%)
+  0x3f: 28403 (1.1%)
+  0x0a: 25883 (1.0%)
+  0x99: 23134 (0.9%)
+  0xc0: 22769 (0.9%)
+  0x66: 21639 (0.8%)
+  0xcc: 21547 (0.8%)
+  0xa0: 20398 (0.8%)
+
+Decoded binary saved to scripts/ocd-decoded.bin

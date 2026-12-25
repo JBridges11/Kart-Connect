@@ -3,7 +3,7 @@ const YELLOW  = '#F5C842'
 const GREEN   = '#5CC85A'
 const PURPLE  = '#7B5EA7'
 const CONTACT = 'info@kart-connect.com'
-const EFFECTIVE = '1 August 2026'
+const EFFECTIVE = '1 January 2027'
 
 interface Section {
   num: number
@@ -75,10 +75,12 @@ const sections: Section[] = [
         <p>We work with a small number of trusted third parties to operate the service:</p>
         <ul className="kc-list">
           {[
-            ['Supabase', 'Database hosting, authentication, and storage (EU infrastructure)'],
+            ['Supabase', 'Database hosting, authentication, and file storage (EU infrastructure)'],
             ['Stripe', 'Payment processing and subscription management (PCI-DSS compliant)'],
-            ['Netlify', 'Web hosting for the application front-end'],
+            ['Netlify', 'Web hosting and content delivery for the application'],
             ['Resend', 'Transactional email delivery'],
+            ['Anthropic', 'AI processing for the Setup Advisor, Dashboard Scanner, and Tyre Pressure Scanner features. Setup data and images are transmitted to Anthropic\'s API for analysis. Anthropic does not use this data to train AI models under its standard API terms.'],
+            ['Cloudflare Turnstile', 'Invisible CAPTCHA used on the sign-in and registration pages to detect automated access. No persistent tracking cookies are set.'],
           ].map(([name, desc]) => (
             <li key={name} className="kc-item">
               <span className="kc-dash">—</span> <strong>{name}</strong> — {desc}
@@ -116,7 +118,8 @@ const sections: Section[] = [
     num: 7, title: 'Data Retention',
     content: (
       <>
-        <p>We retain your personal data for as long as your account is active. If you cancel your subscription and request deletion, we will remove your personal data within 30 days, except where we are required to retain it for legal or accounting purposes (typically 6 years for financial records under UK law).</p>
+        <p>We retain your personal data for as long as your account is active. When your subscription expires or is cancelled, your app data is retained for up to 3 days. If you resubscribe within this period, your data will be available. After 3 days, your data will be permanently deleted and cannot be recovered.</p>
+        <p>If you delete your account via Settings within the Platform, your app data is removed immediately. Payment records are retained by Stripe for accounting and legal compliance purposes (typically 6 years under UK law).</p>
         <p>Anonymised, aggregated usage statistics may be retained indefinitely as they cannot be linked to any individual.</p>
       </>
     ),

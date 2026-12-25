@@ -1,0 +1,140 @@
+File: 5158023 bytes
+
+=== Bytes 4720-4800 (last header bytes + first channel metadata) ===
+  4720: 20 32 20 20 20 44 20 32 20 20 20 46 20 50 20 34  | 2   D 2   F P 4|  u32be@0=540155936 u16be@8=8224 u16be@10=8262
+  4736: 20 20 20 14 20 20 20 03 20 20 01 c8 20 20 20 20  |   .   .  ..    |  u32be@0=538976276 u16be@8=8224 u16be@10=456
+  4752: 14 50 32 20 40 39 82 8f 5c 28 f5 c3 20 20 20 20  |.P2 @9..\(..    |  u32be@0=340800032 u16be@8=23592 u16be@10=62915
+  4768: 4f ea fc 20 40 39 82 8f 5c 28 f5 c3 20 20 20 20  |O.. @9..\(..    |  u32be@0=1340800032 u16be@8=23592 u16be@10=62915
+  4784: 8b 87 4c a0 40 39 7d 70 a3 d7 0a 3d 20 20 20 20  |..L.@9}p...=    |  u32be@0=2340900000 u16be@8=41943 u16be@10=2621
+
+=== Looking for 0x01C8 (=456) near byte 4736 ===
+  Found 0x01C8 at offset 4746
+  Context: 20 03 20 20 01 c8 20 20 20 20 14 50
+
+=== Bytes 12032-12128 (end of Int_Temp data + next channel start) ===
+  12032: 40 08 02 20 40 3a 20 20 20 20 20 20 20 20 20 04  |@.. @:         .|  u16@10=8224 u32le@0=537004096
+  12048: 20 20 20 01 a1 59 ae 69 82 20 20 20 04 20 20 20  |   ..Y.i.   .   |  u16@10=8224 u32le@0=18882592
+  12064: 01 a1 59 ae 69 82 20 20 20 04 20 20 35 5f 20 20  |..Y.i.   .  5_  |  u16@10=8224 u32le@0=2925109505
+  12080: 20 20 06 68 51 e0 40 b8 30 20 20 20 20 20 20 20  |  .hQ.@.0       |  u16@10=8224 u32le@0=1745231904
+  12096: 20 20 08 64 70 20 40 b8 d1 20 20 20 20 20 20 20  |  .dp @..       |  u16@10=8224 u32le@0=1678254112
+  12112: 20 20 0a 62 14 c0 40 b9 3a 20 20 20 20 20 20 20  |  .b..@.:       |  u16@10=8224 u32le@0=1644830752
+  12128: 20 20 0c 5e 32 e0 40 b9 91 20 20 20 20 20 20 20  |  .^2.@..       |  u16@10=8224 u32le@0=1577852960
+
+=== Trying to identify channel 2 (start at 12048): float64 patterns ===
+  startOff=12053: 20+ valid f64@+4 values starting at 12053, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12054: 20+ valid f64@+4 values starting at 12054, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12055: 20+ valid f64@+4 values starting at 12055, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12056: 20+ valid f64@+4 values starting at 12056, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12058: 20+ valid f64@+4 values starting at 12058, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12059: 20+ valid f64@+4 values starting at 12059, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12060: 20+ valid f64@+4 values starting at 12060, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12061: 20+ valid f64@+4 values starting at 12061, first=-0.00
+    Values: -0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12069: 20+ valid f64@+4 values starting at 12069, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12070: 20+ valid f64@+4 values starting at 12070, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12071: 20+ valid f64@+4 values starting at 12071, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12072: 20+ valid f64@+4 values starting at 12072, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12074: 20+ valid f64@+4 values starting at 12074, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12075: 20+ valid f64@+4 values starting at 12075, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12076: 20+ valid f64@+4 values starting at 12076, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12077: 20+ valid f64@+4 values starting at 12077, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+  startOff=12078: 20+ valid f64@+4 values starting at 12078, first=0.00
+    Values: 0.00, 0.00, 0.00, 0.00, 0.00...
+
+=== Finding RPM-range (4000-15000) float64 values starting after 12048 ===
+Total RPM-range float64 hits between 12048-400000: 13432
+First 20: @12086:6192, @12102:6353, @12118:6458, @12134:6545, @12150:6654, @12166:6747, @12182:6821, @12198:6903, @12214:6948, @12230:6974, @12246:6992, @12262:7001, @12278:6917, @12294:6828, @12310:6768, @12326:6770, @12342:6852, @12358:6920, @12374:6974, @12390:6995
+Stride freq: 16(×29)
+
+=== Searching for GPS speed 39.0-40.0 float64 in first 1M bytes ===
+GPS speed range hits: 154
+  @246966: 39.0010
+  @246982: 39.0010
+  @246998: 39.0010
+  @247014: 39.0200
+  @247030: 39.0300
+  @247046: 39.0400
+  @247062: 39.0400
+  @247078: 39.0500
+  @247094: 39.0500
+  @247110: 39.0500
+  @247126: 39.0600
+  @247142: 39.0600
+  @247158: 39.0500
+  @247174: 39.0700
+  @247190: 39.0800
+  @247206: 39.0900
+  @247222: 39.1000
+  @247238: 39.1000
+  @247254: 39.1100
+  @247270: 39.1100
+Speed stride freq: 16(×29)
+
+=== Detailed decode of channel metadata at 4736 ===
+Bytes 4736-4751: 20 20 20 14 20 20 20 03 20 20 01 c8 20 20 20 20
+  As uint32 BE: 538976276, 538976259, 538968520, 538976288
+  As uint32 LE: 337649696, 52437024, 3355516960, 538976288
+  As uint16 BE: 8224,8212,8224,8195,8224,456,8224,8224
+  As float64 BE: 0.0000, 0.0000, 0.0000
+
+=== Detailed decode at 12048-12080 ===
+  12048: 20 20 20 01 a1 59 ae 69 82 20 20 20 04 20 20 20
+    u32be: 538976257 2707009129 2183143456 69214240
+    u32le: 18882592 1773033889 538976386 538976260
+    u16be: 8224 8193 41305 44649 33312 8224 1056 8224
+  12064: 01 a1 59 ae 69 82 20 20 20 04 20 20 35 5f 20 20
+    u32be: 27351470 1770135584 537141280 895426592
+    u32le: 2925109505 539001449 538969120 538992437
+    u16be: 417 22958 27010 8224 8196 8224 13663 8224
+  12080: 20 20 06 68 51 e0 40 b8 30 20 20 20 20 20 20 20
+    u32be: 538969704 1373651128 807411744 538976288
+    u32le: 1745231904 3091259473 538976304 538976288
+    u16be: 8224 1640 20960 16568 12320 8224 8224 8224
+
+=== Scanning for channel metadata blocks (u16@+10 = 100-10000, next f64 in known range) ===
+Found 110805 candidate metadata blocks
+  @4000: recCount=800, first_f64@+20=0.000, likely=GPS_Spd
+  @4000: recCount=800, first_f64@+24=0.000, likely=GPS_Spd
+  @4016: recCount=8224, first_f64@+20=0.000, likely=GPS_Spd
+  @4016: recCount=8224, first_f64@+24=0.000, likely=GPS_Spd
+  @4032: recCount=8232, first_f64@+20=0.000, likely=GPS_Spd
+  @4032: recCount=8232, first_f64@+24=0.000, likely=GPS_Spd
+  @4048: recCount=8194, first_f64@+20=0.000, likely=GPS_Spd
+  @4048: recCount=8194, first_f64@+24=0.000, likely=GPS_Spd
+  @4064: recCount=1002, first_f64@+20=0.000, likely=GPS_Spd
+  @4064: recCount=1002, first_f64@+24=0.000, likely=GPS_Spd
+  @4080: recCount=1006, first_f64@+20=0.000, likely=GPS_Spd
+  @4080: recCount=1006, first_f64@+24=0.000, likely=GPS_Spd
+  @4096: recCount=1010, first_f64@+20=0.000, likely=GPS_Spd
+  @4096: recCount=1010, first_f64@+24=0.000, likely=GPS_Spd
+  @4112: recCount=8194, first_f64@+20=0.000, likely=GPS_Spd
+  @4112: recCount=8194, first_f64@+24=0.000, likely=GPS_Spd
+  @4128: recCount=8232, first_f64@+20=0.000, likely=GPS_Spd
+  @4128: recCount=8232, first_f64@+24=0.000, likely=GPS_Spd
+  @4144: recCount=8289, first_f64@+20=0.000, likely=GPS_Spd
+  @4144: recCount=8289, first_f64@+24=0.000, likely=GPS_Spd
+  @4160: recCount=8306, first_f64@+20=0.000, likely=GPS_Spd
+  @4160: recCount=8306, first_f64@+24=0.000, likely=GPS_Spd
+  @4176: recCount=8224, first_f64@+20=0.000, likely=GPS_Spd
+  @4176: recCount=8224, first_f64@+24=0.000, likely=GPS_Spd
+  @4192: recCount=2151, first_f64@+20=0.000, likely=GPS_Spd
+  @4192: recCount=2151, first_f64@+24=0.000, likely=GPS_Spd
+  @4208: recCount=8224, first_f64@+20=0.000, likely=GPS_Spd
+  @4208: recCount=8224, first_f64@+24=0.000, likely=GPS_Spd
+  @4224: recCount=8307, first_f64@+20=0.000, likely=GPS_Spd
+  @4224: recCount=8307, first_f64@+24=0.000, likely=GPS_Spd

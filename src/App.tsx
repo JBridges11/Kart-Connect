@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { createBrowserRouter, RouterProvider, Navigate, Outlet, useNavigate } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider, Navigate, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { App as CapApp } from '@capacitor/app'
 import { ShieldAlert, X } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
@@ -106,6 +106,7 @@ function MfaPromptBanner() {
 function ProtectedLayout() {
   const { user, loading, isClearing } = useAuth()
   const { subscription, loading: subLoading } = useSubscription()
+  const location = useLocation()
 
   if (loading || subLoading || isClearing) {
     return (
@@ -122,7 +123,9 @@ function ProtectedLayout() {
     (subscription?.status === 'trialing' &&
       subscription?.trial_end != null &&
       new Date(subscription.trial_end) > new Date())
-  if (!hasAccess) return <Navigate to="/subscribe" replace />
+  // /settings is always accessible so locked-out users can reach Manage Subscription
+  // and Delete Account without buying a new plan.
+  if (!hasAccess && location.pathname !== '/settings') return <Navigate to="/subscribe" replace />
 
   return (
     <div className="flex h-screen bg-bg-primary overflow-hidden">
@@ -185,6 +188,9 @@ const router = createBrowserRouter([
     path: '/',
     element: <ProtectedLayout />,
     children: [
+      // Settings is accessible to locked-out users (past_due, canceled, etc.)
+      // so they can reach Manage Subscription and Delete Account.
+      { path: 'settings', element: <SettingsPage /> },
       {
         element: <SubscriptionGate />,
         children: [
@@ -197,7 +203,6 @@ const router = createBrowserRouter([
           { path: 'compare',                element: <ComparePage /> },
           { path: 'garage',                 element: <GaragePage /> },
           { path: 'analytics',              element: <AnalyticsPage /> },
-          { path: 'settings',               element: <SettingsPage /> },
           { path: 'race-weekend/new',       element: <CreateRaceWeekendPage /> },
           { path: 'race-weekend/:id',       element: <RaceWeekendDetailPage /> },
           { path: 'data-comparison',        element: <DataComparisonPage /> },

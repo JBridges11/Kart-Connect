@@ -1,0 +1,48 @@
+=== Locating header/data boundary ===
+Boundary at byte 1002 — last reliable header byte ~992
+
+=== Decoded header (stripping 0x20 pads) ===
+ [1a]OCDBinaryFile # [14] [3] (Internal Temperature [10]Int Temp [2]      [1] 
+          [ff]  [2]      [e]temp(0)     [3]   [e8] [e9] [ea] [eb] [ec] [ed] [ee] [ef] [f0] [f1] [f2] [f3] [f4] [f5] [4] [e]RPM ` [a7] [6]RPM [2]      ' 
+          [ff]  [2]      [e]prec(0)     [4] [2] [e8] [e9] [ea] [eb] [ec] [ed] [ee] [ef] [f0] [f1] [f2] [f3] [f4] [f5] [6] [1a]Temperature 1 [c]Temp 1 [2]      [1] 
+          [ff]  [2]      [e]temp(0)     [6] [4] [e8] [e9] [ea] [eb] [ec] [ed] [ee] [ef] [f0] [f1] [f2] [f3] [f4] [f5]   [1a]Temperature 2 [c]Temp 2 [2]      [1] 
+          [ff]  [2]      [e]temp(0)       [5] [e8] [e9] [ea] [eb] [ec] [ed] [ee] [ef] [f0] [f1] [f2] [f3] [f4] [f5] 
+ [10]Latitude [6]Lat [2]      [15] 
+                 [2]      [e]prec(6)     [e]   [e8] [e9] [ea] [eb] [ec] [ed] [ee]
+
+=== Scanning data section starting at byte 1002 ===
+Data section size: 5157021 bytes
+Top-10 most common bytes in data section:
+  0x20 (32): 1576043 times (30.6%)
+  0x40 (64): 282468 times (5.5%)
+  0x80 (128): 94224 times (1.8%)
+  0x3f (63): 64061 times (1.2%)
+  0xc0 (192): 60333 times (1.2%)
+  0x0a (10): 49471 times (1.0%)
+  0x99 (153): 45732 times (0.9%)
+  0xcc (204): 44658 times (0.9%)
+  0xa0 (160): 44212 times (0.9%)
+  0x66 (102): 44145 times (0.9%)
+
+=== Try: 8-byte records (uint32BE timestamp + float32BE value) ===
+Valid sequential recs: 0
+
+=== Lap markers ("lap", "Lap", timestamps resetting to 0) ===
+
+=== Hex dump: bytes 1002 to 1258 ===
+  1002: 20 20 03 ef 20 20 03 f0 20 20 03 f1 20 20 03 f2  |  ..  ..  ..  ..|
+  1018: 20 20 03 f3 20 20 03 f4 20 20 03 f5 20 20 20 0c  |  ..  ..  ..   .|
+  1034: 20 20 20 12 20 4c 20 6f 20 6e 20 67 20 69 20 74  |   . L o n g i t|
+  1050: 20 75 20 64 20 65 20 20 20 06 20 4c 20 6f 20 6e  | u d e   . L o n|
+  1066: 20 20 20 02 20 20 20 20 15 20 20 20 02 20 20 20  |   .    .   .   |
+  1082: 20 15 20 20 20 0a 20 20 20 20 12 20 61 20 76 20  | .   .    . a v |
+  1098: 65 20 72 20 61 20 67 20 69 20 6e 20 67 20 20 20  |e r a g i n g   |
+  1114: 03 20 ff ff 20 20 20 20 20 02 20 20 20 20 0f 20  |. ..     .    . |
+  1130: 20 20 0a 20 20 20 20 0e 20 70 20 72 20 65 20 63  |  .    . p r e c|
+  1146: 20 28 20 36 20 29 20 20 20 20 20 20 20 20 20 20  | ( 6 )          |
+  1162: 20 0f 20 20 20 20 20 20 03 e8 20 20 03 e9 20 20  | .      ..  ..  |
+  1178: 03 ea 20 20 03 eb 20 20 03 ec 20 20 03 ed 20 20  |..  ..  ..  ..  |
+  1194: 03 ee 20 20 03 ef 20 20 03 f0 20 20 03 f1 20 20  |..  ..  ..  ..  |
+  1210: 03 f2 20 20 03 f3 20 20 03 f4 20 20 03 f5 20 20  |..  ..  ..  ..  |
+  1226: 20 0a 20 20 20 10 20 41 20 6c 20 74 20 69 20 74  | .   . A l t i t|
+  1242: 20 75 20 64 20 65 20 20 20 06 20 41 20 6c 20 74  | u d e   . A l t|

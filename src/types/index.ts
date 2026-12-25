@@ -229,7 +229,7 @@ export type AltUnit   = 'm' | 'ft'
 export type TempUnit  = 'c' | 'f'
 export type SpeedUnit = 'kph' | 'mph'
 
-export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'canceled' | 'incomplete'
+export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'unpaid' | 'canceled' | 'incomplete'
 export type SubscriptionTier = 'privateer' | 'team' | 'pro_team'
 
 export interface Subscription {
@@ -239,8 +239,8 @@ export interface Subscription {
   stripe_subscription_id: string | null
   status: SubscriptionStatus
   tier: SubscriptionTier | null
-  trial_start: string
-  trial_end: string
+  trial_start: string | null
+  trial_end: string | null
   current_period_end: string | null
   last_kart_deleted_at: string | null
   created_at: string

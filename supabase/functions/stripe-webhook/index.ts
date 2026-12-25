@@ -19,6 +19,9 @@ import { html as subscriptionRenewedHtml }        from './templates/subscription
 import { html as subscriptionCancelledHtml }       from './templates/subscription-cancelled.ts'
 import { html as planUpgradedHtml }               from './templates/plan-upgraded.ts'
 import { html as planDowngradedHtml }             from './templates/plan-downgraded.ts'
+import { html as cancellationScheduledHtml }      from './templates/cancellation-scheduled.ts'
+import { html as trialReminderHtml }              from './templates/trial-reminder.ts'
+import { html as trialBecamePaidHtml }            from './templates/trial-became-paid.ts'
 
 const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY')!)
 
@@ -173,15 +176,21 @@ serve(async (req) => {
       // Save subscription to DB
       // has_trialed is set to true if this subscription starts as a trial so
       // the user cannot claim another trial in future checkout sessions
-      await supabase.from('subscriptions').upsert({
+      const { error: checkoutDbErr } = await supabase.from('subscriptions').upsert({
         user_id: userId,
         stripe_customer_id: session.customer as string,
         stripe_subscription_id: stripeSub.id,
         status: stripeSub.status,
         tier,
         current_period_end: toIso(stripeSub.current_period_end),
+        trial_start: toIso(stripeSub.trial_start),
+        trial_end: toIso(stripeSub.trial_end),
         ...(stripeSub.status === 'trialing' ? { has_trialed: true } : {}),
       }, { onConflict: 'user_id' })
+      if (checkoutDbErr) {
+        console.error('[checkout] DB upsert failed:', checkoutDbErr.message)
+        return new Response(JSON.stringify({ error: 'DB upsert failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+      }
 
       // Send welcome email
       try {
@@ -214,6 +223,10 @@ serve(async (req) => {
             .replaceAll('{{unsubscribe_url}}',  unsubscribeUrl)
             .replaceAll('{{trial_end_date}}',   formatDate(stripeSub.trial_end))
             .replaceAll('{{trial_start_date}}', formatDate(stripeSub.trial_start))
+            .replaceAll('{{first_payment_amount}}',
+              formatCurrency(stripeSub.items.data[0]?.price?.unit_amount,
+                             stripeSub.items.data[0]?.price?.currency ?? 'gbp'))
+            .replaceAll('{{billing_interval}}', interval === 'year' ? 'Annually' : 'Monthly')
 
           console.log('[checkout] Sending welcome email to:', email, '| trialing:', isTrialing, '| tier:', tier, '| interval:', interval)
           await sendResendEmail(email, subject, html)
@@ -358,27 +371,149 @@ serve(async (req) => {
       //     compare against, so the upgrade/downgrade email can fire correctly.
       if (!rowExists && newTier && userId) {
         console.log('[subscription.updated] No existing row — inserting bootstrap record for future comparisons')
-        await supabase.from('subscriptions').upsert({
+        const { error: bootstrapErr } = await supabase.from('subscriptions').upsert({
           user_id:                userId,
           stripe_customer_id:     sub.customer as string,
           stripe_subscription_id: sub.id,
           status:                 sub.status,
           tier:                   newTier,
           current_period_end:     toIso(updatedPeriodEnd),
+          trial_start:            toIso(sub.trial_start),
+          trial_end:              toIso(sub.trial_end),
         }, { onConflict: 'user_id' })
+        if (bootstrapErr) {
+          console.error('[subscription.updated] Bootstrap upsert failed:', bootstrapErr.message)
+          return new Response(JSON.stringify({ error: 'DB upsert failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+        }
         break
       }
 
       // 2. Update DB to the new state
-      await supabase.from('subscriptions')
+      const { error: subUpdatedDbErr } = await supabase.from('subscriptions')
         .update({
           status: sub.status,
           tier: newTier,
           current_period_end: toIso(updatedPeriodEnd),
+          trial_start: toIso(sub.trial_start),
+          trial_end: toIso(sub.trial_end),
         })
         .eq('stripe_subscription_id', sub.id)
+      if (subUpdatedDbErr) {
+        console.error('[subscription.updated] DB update failed:', subUpdatedDbErr.message)
+        return new Response(JSON.stringify({ error: 'DB update failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+      }
 
-      // 3. Send plan-change email if the tier actually changed
+      // 3a. Cancellation newly scheduled (cancel_at_period_end just became true, or cancel_at just set)
+      const prevAttrs = (event.data.previous_attributes as Record<string, unknown>) ?? {}
+      const cancellationNewlyScheduled =
+        (sub.cancel_at_period_end === true && prevAttrs.cancel_at_period_end === false) ||
+        (sub.cancel_at != null && prevAttrs.cancel_at == null)
+
+      if (cancellationNewlyScheduled && userId) {
+        try {
+          const { data: { user: authUser } } = await supabase.auth.admin.getUserById(userId)
+          const email = authUser?.email
+          if (email) {
+            const fullName  = (authUser.user_metadata?.full_name as string | undefined) ?? ''
+            const firstName = fullName.split(' ')[0].trim() || 'Racer'
+            const appUrl    = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
+            const cancelTier    = sub.metadata?.tier ?? 'privateer'
+            const cancelPlan    = PLAN_NAMES[cancelTier] ?? 'Privateer'
+            const isInTrial     = sub.status === 'trialing'
+            const endTs         = sub.cancel_at ?? sub.current_period_end
+            const subEndDate    = formatDate(endTs)
+            const isTrialText   = isInTrial
+              ? 'No payment will be taken.'
+              : 'No further payments will be taken.'
+
+            let html = cancellationScheduledHtml
+            html = html
+              .replaceAll('{{first_name}}',            firstName)
+              .replaceAll('{{plan_name}}',              cancelPlan)
+              .replaceAll('{{subscription_end_date}}',  subEndDate)
+              .replaceAll('{{is_trial_text}}',          isTrialText)
+              .replaceAll('{{manage_url}}',             `${appUrl}/settings`)
+              .replaceAll('{{app_url}}',                appUrl)
+              .replaceAll('{{privacy_url}}',            `${appUrl}/privacy`)
+              .replaceAll('{{terms_url}}',              `${appUrl}/terms`)
+              .replaceAll('{{unsubscribe_url}}',        `${appUrl}/unsubscribe`)
+
+            console.log('[subscription.updated] Sending cancellation-scheduled email to:', email)
+            await sendResendEmail(email, `Your Kart Connect cancellation is confirmed`, html)
+
+            // Alert for 14-day refund review: within 14 days of first payment (trial_end) or sign-up
+            const refundWindowStartTs = sub.trial_end ?? sub.start_date
+            const withinRefundWindow  = refundWindowStartTs &&
+              (Math.floor(Date.now() / 1000) - refundWindowStartTs) < 14 * 24 * 60 * 60
+            if (withinRefundWindow) {
+              console.log('[subscription.updated] Within 14-day window — notifying info@ for refund review')
+              await sendResendEmail(
+                'info@kart-connect.com',
+                `[Refund review] ${email} cancelled within 14 days`,
+                `<p>User ${email} (${userId}) cancelled their ${cancelPlan} subscription within 14 days of paying. Access ends: ${subEndDate}. Review for a potential refund.</p>`,
+              )
+            }
+          }
+        } catch (cancelEmailErr) {
+          console.error('[subscription.updated] Failed to send cancellation-scheduled email:', (cancelEmailErr as Error).message)
+        }
+      }
+
+      // 3b. Trial just converted to paid (status: trialing → active).
+      // Triggered by subscription.updated — payment may not yet be collected at this point,
+      // so we do NOT mention amounts or claim payment has been received.
+      // The 14-day right to cancel runs from when the subscription became active.
+      const trialJustConverted = prevAttrs.status === 'trialing' && sub.status === 'active'
+
+      if (trialJustConverted && userId) {
+        try {
+          const { data: { user: authUser } } = await supabase.auth.admin.getUserById(userId)
+          const email = authUser?.email
+          if (email) {
+            const fullName        = (authUser.user_metadata?.full_name as string | undefined) ?? ''
+            const firstName       = fullName.split(' ')[0].trim() || 'Racer'
+            const appUrl          = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
+            const paidTier        = sub.metadata?.tier ?? 'privateer'
+            const paidPlanName    = PLAN_NAMES[paidTier] ?? 'Privateer'
+            const paidInterval    = (sub.items.data[0]?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
+            const billingInterval = paidInterval === 'year' ? 'annually' : 'monthly'
+            const subItem         = sub.items.data[0]
+            const nextRenewalDate = formatDate((subItem as any)?.current_period_end ?? null)
+
+            const activatedAtTs       = Math.floor(Date.now() / 1000)
+            const fourteenDayDeadline = formatDate(activatedAtTs + 14 * 24 * 60 * 60)
+            const startDate           = formatDate(sub.trial_end ?? activatedAtTs)
+
+            const subPrice   = sub.items.data[0]?.price
+            const unitAmount = subPrice?.unit_amount ?? 0
+            const currency   = subPrice?.currency ?? 'gbp'
+            const amount     = formatCurrency(unitAmount, currency)
+
+            let html = trialBecamePaidHtml
+            html = html
+              .replaceAll('{{first_name}}',            firstName)
+              .replaceAll('{{plan_name}}',              paidPlanName)
+              .replaceAll('{{amount}}',                 amount)
+              .replaceAll('{{start_date}}',             startDate)
+              .replaceAll('{{fourteen_day_deadline}}',  fourteenDayDeadline)
+              .replaceAll('{{cancel_url}}',             `${appUrl}/settings`)
+              .replaceAll('{{next_renewal_date}}',      nextRenewalDate)
+              .replaceAll('{{billing_interval}}',       billingInterval)
+              .replaceAll('{{manage_url}}',             `${appUrl}/settings`)
+              .replaceAll('{{app_url}}',                appUrl)
+              .replaceAll('{{privacy_url}}',            `${appUrl}/privacy`)
+              .replaceAll('{{terms_url}}',              `${appUrl}/terms`)
+              .replaceAll('{{unsubscribe_url}}',        `${appUrl}/unsubscribe`)
+
+            console.log('[subscription.updated] Trial converted to paid — sending email to:', email)
+            await sendResendEmail(email, `Your Kart Connect subscription: your right to cancel`, html)
+          }
+        } catch (trialPaidErr) {
+          console.error('[subscription.updated] Failed to send trial-became-paid email:', (trialPaidErr as Error).message)
+        }
+      }
+
+      // 3c. Send plan-change email if the tier actually changed
       if (oldTier && newTier && oldTier !== newTier) {
         if (!userId) {
           console.log('[subscription.updated] Plan change detected but no supabase_user_id in metadata — skipping email')
@@ -523,11 +658,28 @@ serve(async (req) => {
 
     case 'customer.subscription.deleted': {
       const sub = event.data.object as Stripe.Subscription
-      await supabase.from('subscriptions')
+      const { error: deletedDbErr } = await supabase.from('subscriptions')
         .update({ status: 'canceled', tier: null })
         .eq('stripe_subscription_id', sub.id)
+      if (deletedDbErr) {
+        console.error('[subscription.deleted] DB update failed:', deletedDbErr.message)
+        return new Response(JSON.stringify({ error: 'DB update failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+      }
 
-      // Send cancellation confirmation email
+      // Account deletions: delete-account sends its own combined email — skip the standard one
+      if ((sub.metadata as any)?.account_deletion === 'true') {
+        console.log('[subscription.deleted] Account deletion — email handled by delete-account, skipping')
+        break
+      }
+
+      // If the user scheduled a cancellation (at period end OR at a specific date), the
+      // cancellation-scheduled email was already sent in subscription.updated — skip.
+      if (sub.cancel_at_period_end === true || sub.cancel_at != null) {
+        console.log('[subscription.deleted] Scheduled cancellation — cancellation-scheduled email already sent, skipping')
+        break
+      }
+
+      // Immediate cancellation — send the cancellation email now
       const cancelledUserId = sub.metadata?.supabase_user_id
       if (cancelledUserId) {
         try {
@@ -563,14 +715,79 @@ serve(async (req) => {
       break
     }
 
+    case 'customer.subscription.trial_will_end': {
+      const sub = event.data.object as Stripe.Subscription
+      // Skip if the subscription is already set to cancel — no point reminding them
+      if (sub.cancel_at_period_end || sub.cancel_at) {
+        console.log('[trial_will_end] Subscription already set to cancel — skipping reminder')
+        break
+      }
+
+      const trialUserId = sub.metadata?.supabase_user_id
+      if (!trialUserId) break
+
+      try {
+        const { data: { user: authUser } } = await supabase.auth.admin.getUserById(trialUserId)
+        const email = authUser?.email
+        if (!email) break
+
+        const fullName        = (authUser.user_metadata?.full_name as string | undefined) ?? ''
+        const firstName       = fullName.split(' ')[0].trim() || 'Racer'
+        const appUrl          = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
+        const trialTier       = sub.metadata?.tier ?? 'privateer'
+        const trialPlanName   = PLAN_NAMES[trialTier] ?? 'Privateer'
+        const trialInterval   = (sub.items.data[0]?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
+        const billingInterval = trialInterval === 'year' ? 'annually' : 'monthly'
+
+        const price              = sub.items.data[0]?.price
+        const firstPaymentAmount = price ? formatCurrency(price.unit_amount, price.currency) : ''
+        const trialEndDate       = formatDate(sub.trial_end)
+
+        // Next renewal = trial_end + one billing interval
+        let nextRenewalTs = sub.trial_end ?? 0
+        if (nextRenewalTs) {
+          const d = new Date(nextRenewalTs * 1000)
+          if (trialInterval === 'year') d.setFullYear(d.getFullYear() + 1)
+          else d.setMonth(d.getMonth() + 1)
+          nextRenewalTs = Math.floor(d.getTime() / 1000)
+        }
+        const nextRenewalDate = formatDate(nextRenewalTs || null)
+
+        let html = trialReminderHtml
+        html = html
+          .replaceAll('{{first_name}}',           firstName)
+          .replaceAll('{{plan_name}}',             trialPlanName)
+          .replaceAll('{{trial_end_date}}',        trialEndDate)
+          .replaceAll('{{first_payment_amount}}',  firstPaymentAmount)
+          .replaceAll('{{billing_interval}}',      billingInterval)
+          .replaceAll('{{next_renewal_date}}',     nextRenewalDate)
+          .replaceAll('{{cancel_url}}',            `${appUrl}/settings`)
+          .replaceAll('{{manage_url}}',            `${appUrl}/settings`)
+          .replaceAll('{{app_url}}',               appUrl)
+          .replaceAll('{{privacy_url}}',           `${appUrl}/privacy`)
+          .replaceAll('{{terms_url}}',             `${appUrl}/terms`)
+          .replaceAll('{{unsubscribe_url}}',       `${appUrl}/unsubscribe`)
+
+        console.log('[trial_will_end] Sending reminder to:', email, '| trial ends:', trialEndDate)
+        await sendResendEmail(email, `Your Kart Connect trial ends on ${trialEndDate}`, html)
+      } catch (reminderErr) {
+        console.error('[trial_will_end] Failed to send trial reminder:', (reminderErr as Error).message)
+      }
+      break
+    }
+
     case 'invoice.payment_failed': {
       const invoice = event.data.object as Stripe.Invoice
       console.log('[payment_failed] invoice.id:', invoice.id, '| subscription:', invoice.subscription, '| amount_due:', invoice.amount_due, '| billing_reason:', invoice.billing_reason)
 
       if (invoice.subscription) {
-        await supabase.from('subscriptions')
+        const { error: pastDueDbErr } = await supabase.from('subscriptions')
           .update({ status: 'past_due' })
           .eq('stripe_subscription_id', invoice.subscription as string)
+        if (pastDueDbErr) {
+          console.error('[payment_failed] DB update failed:', pastDueDbErr.message)
+          return new Response(JSON.stringify({ error: 'DB update failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+        }
         console.log('[payment_failed] DB status updated to past_due')
       }
 
@@ -652,9 +869,27 @@ serve(async (req) => {
       if (!renewedSubId) break
 
       // Update DB status back to active (in case it was past_due)
-      await supabase.from('subscriptions')
+      const { error: renewedDbErr } = await supabase.from('subscriptions')
         .update({ status: 'active' })
         .eq('stripe_subscription_id', renewedSubId)
+      if (renewedDbErr) {
+        console.error('[payment_succeeded] DB update failed:', renewedDbErr.message)
+        return new Response(JSON.stringify({ error: 'DB update failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+      }
+
+      // Skip renewal email if this is the first paid invoice after a trial —
+      // the trial-became-paid email is handled by customer.subscription.updated.
+      // Detection: invoice.period_start ≈ trial_end (within 24h).
+      {
+        const subForTrialCheck = await stripe.subscriptions.retrieve(renewedSubId)
+        const isTrialConversion = subForTrialCheck.trial_end != null &&
+          invoice.period_start != null &&
+          Math.abs(invoice.period_start - subForTrialCheck.trial_end) < 86400
+        if (isTrialConversion) {
+          console.log('[payment_succeeded] Trial conversion payment — renewal email handled by subscription.updated, skipping')
+          break
+        }
+      }
 
       try {
         const renewedSub = await stripe.subscriptions.retrieve(renewedSubId)

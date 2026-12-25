@@ -79,7 +79,7 @@ const TIERS: {
 
 export function SubscribePage() {
   const [searchParams] = useSearchParams()
-  useAuth()
+  const { user } = useAuth()
   const { subscription, trialDaysLeft } = useSubscription()
 
   // On native: never show pricing or checkout — accounts and subscriptions
@@ -114,35 +114,32 @@ export function SubscribePage() {
   const [error, setError] = useState<string | null>(null)
 
   const isSuccess = searchParams.get('subscription') === 'success'
-  const sessionId = searchParams.get('session_id')
 
   useEffect(() => {
-    if (!isSuccess) return
-    async function verify() {
-      if (sessionId) {
-        const { data: { session: freshSession } } = await supabase.auth.getSession()
-        const { error: fnErr } = await supabase.functions.invoke('verify-subscription', {
-          body: { session_id: sessionId },
-          headers: freshSession?.access_token
-            ? { Authorization: `Bearer ${freshSession.access_token}` }
-            : undefined,
-        })
-        if (fnErr) {
-          let msg = fnErr.message
-          try {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const body = await (fnErr as any).context?.json()
-            if (body?.error) msg = body.error
-          } catch { /* ignore */ }
-          console.error('[verify] failed:', msg)
-        }
+    if (!isSuccess || !user) return
+    const uid = user.id
+    let cancelled = false
+    async function waitForWebhook() {
+      // Poll until the webhook has written trial_end (trialing) or status becomes active.
+      // Without this the redirect races the webhook and the user sees "trial ended".
+      for (let i = 0; i < 8; i++) {
+        await new Promise<void>(r => setTimeout(r, 1500))
+        if (cancelled) return
+        const { data } = await supabase
+          .from('subscriptions')
+          .select('status, trial_end')
+          .eq('user_id', uid)
+          .maybeSingle()
+        const confirmed =
+          data?.status === 'active' ||
+          (data?.status === 'trialing' && data?.trial_end != null)
+        if (confirmed) break
       }
-      // Full reload so ProtectedLayout re-evaluates with fresh DB data
-      window.location.replace('/')
+      if (!cancelled) window.location.replace('/')
     }
-    const timer = setTimeout(() => void verify(), 1500)
-    return () => clearTimeout(timer)
-  }, [isSuccess, sessionId])
+    void waitForWebhook()
+    return () => { cancelled = true }
+  }, [isSuccess, user])
 
   async function handleSubscribe(tier: Tier) {
     setLoadingTier(tier)
@@ -191,14 +188,61 @@ export function SubscribePage() {
 
   const statusLabel = (() => {
     if (!subscription) return null
-    if (subscription.status === 'past_due') return 'Your last payment failed. Choose a plan below to restore access.'
     if (subscription.status === 'canceled') return 'Your subscription has been cancelled. Choose a plan to re-subscribe.'
     if (subscription.status === 'trialing' && trialDaysLeft !== null && trialDaysLeft <= 0)
-      return 'Your 30-day free trial has ended. Choose a plan to continue.'
+      return 'Your trial has ended. Choose a plan to continue.'
     if (subscription.status === 'trialing' && trialDaysLeft !== null && trialDaysLeft > 0)
-      return `Your free trial ends in ${trialDaysLeft} day${trialDaysLeft === 1 ? '' : 's'}.`
+      return `Your trial ends in ${trialDaysLeft} day${trialDaysLeft === 1 ? '' : 's'}.`
     return null
   })()
+
+  // past_due / unpaid: direct to portal to fix payment — no new checkout
+  const needsPaymentFix =
+    subscription?.status === 'past_due' || subscription?.status === 'unpaid'
+
+  const [portalLoading, setPortalLoading] = useState(false)
+  const [portalError, setPortalError] = useState<string | null>(null)
+
+  async function openPortal() {
+    setPortalLoading(true)
+    setPortalError(null)
+    const { data, error } = await supabase.functions.invoke('create-portal-session', {})
+    setPortalLoading(false)
+    if (error || !data?.url) { setPortalError('Could not open billing portal — please try again or contact support.'); return }
+    window.location.href = data.url
+  }
+
+  if (needsPaymentFix) {
+    return (
+      <div className="min-h-screen bg-bg-primary flex flex-col items-center justify-center gap-6 px-6">
+        <img src="/logo-pdf.png" alt="Kart Connect" className="w-32 object-contain" />
+        <div className="text-center space-y-2 max-w-sm">
+          <p className="font-heading text-base font-bold text-text-primary uppercase tracking-wider">
+            Payment issue
+          </p>
+          <p className="text-sm text-text-muted">
+            There is a problem with your last payment. Update your payment method to restore access.
+          </p>
+        </div>
+        {portalError && <p className="text-xs text-accent-secondary text-center max-w-xs">{portalError}</p>}
+        <button
+          type="button"
+          onClick={() => void openPortal()}
+          disabled={portalLoading}
+          className="px-6 py-2.5 bg-accent-primary text-bg-primary text-sm font-semibold rounded-card cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-60"
+        >
+          {portalLoading ? 'Opening…' : 'Update payment method'}
+        </button>
+        <button
+          type="button"
+          onClick={() => void (async () => { await clearUserData(); await supabase.auth.signOut() })()}
+          className="px-6 py-2.5 bg-bg-elevated border border-border-color text-text-primary text-sm font-semibold rounded-card cursor-pointer hover:bg-bg-card transition-colors"
+        >
+          Sign Out
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div className="h-screen bg-bg-primary flex flex-col items-center justify-center p-4 overflow-hidden">
@@ -258,7 +302,10 @@ export function SubscribePage() {
 
         {/* Tier cards */}
         <div className="grid grid-cols-3 gap-3">
-          {TIERS.map(tier => (
+          {TIERS.map(tier => {
+            const willGetTrial = tier.id === 'privateer' && !hasTrialed
+            const price = interval === 'month' ? tier.monthlyPrice : tier.annualPrice
+            return (
             <div
               key={tier.id}
               className={[
@@ -323,11 +370,14 @@ export function SubscribePage() {
               >
                 {loadingTier === tier.id
                   ? <><span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" /> Redirecting…</>
-                  : tier.id === 'privateer' && !hasTrialed ? 'Start Free Trial' : 'Subscribe'
+                  : willGetTrial
+                    ? `Start free trial, then ${price}/${interval === 'month' ? 'month' : 'year'}`
+                    : `Subscribe and pay ${price}`
                 }
               </button>
             </div>
-          ))}
+            )
+          })}
         </div>
 
         {error && (
@@ -336,6 +386,11 @@ export function SubscribePage() {
 
         <p className="text-xs text-text-muted text-center">
           Secure payment via Stripe. No contract. Cancel any time.
+        </p>
+        <p className="text-xs text-center">
+          <a href="/terms" className="text-text-muted underline hover:text-text-primary transition-colors">
+            Terms
+          </a>
         </p>
       </div>
     </div>

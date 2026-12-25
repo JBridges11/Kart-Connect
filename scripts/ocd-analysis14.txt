@@ -1,0 +1,46 @@
+File: 5158023 bytes
+
+=== Bytes at 459625 (end of 646-record lat scan) ===
+    459600: 43 20 20 20 0f 20 14 99 a0 40 45 3e 13 8f 28 fd  f64=2269460846086732.500000 |C   . ...@E>..(.|
+>>> 459616: 4f 20 20 20 0f 0a 7a a0 40 45 3e 13 c4 d8 e2 85  f64=1.4245636610919992e+73 |O   ..z.@E>.....|
+    459632: 20 20 20 0f 13 20 5b a0 40 45 3e 13 fb 5f 87 4f  f64=0.000000 |   .. [.@E>.._.O|
+    459648: 20 20 20 0f 18 f6 3c a0 40 45 3e 14 30 38 ac f0  f64=0.000000 |   ...<.@E>.08..|
+    459664: 20 20 20 0f 1e ec 1d a0 40 45 3e 14 64 3b 12 fc  f64=0.000000 |   .....@E>.d;..|
+
+=== All float64 values in lat block starting at 449289, stride 16 (first 200) ===
+
+Total out-of-range in first 10000 lat records: 9354
+
+=== Count lat records in 42.0-43.0 range (Viterbo, stride 16 from 449289) ===
+  Valid lat (42-43): 646, Invalid: 5354, Total: 6000
+
+=== Count lon records in 12.0-13.0 range (stride 16 from 522426) ===
+  Valid lon (12-13): 646, Invalid: 5354, Total: 6000
+
+=== Lat block end (4571 records): 522425 ===
+  Gap to lon start (522426): 1
+  Bytes at lat block end:
+  522409: 86 20 20 20 0c 20 20 11 d9 20 20 20 20 06 9f 40  f64=-0.000000
+  522425: 60 40 28 24 8e c0 21 c3 9f 20 20 20 20 08 8a 95  f64=4.3325475215718715e+155
+  522441: a0 40 28 24 8f 64 8c 71 93 20 20 20 20 0e 80 76  f64=-0.000000
+  522457: a0 40 28 24 8f e7 69 30 45 20 20 20 20 14 76 57  f64=-0.000000
+
+=== Extracting complete GPS track (4571 records) ===
+  Total records: 4571, Valid GPS: 646, Skipped: 3925
+  First: (42.485034, 12.071402) at record 0
+  Last:  (42.484972, 12.070263) at record 645
+  Saved full track to scripts/ocd-full-gps-track.csv
+  Bbox: lat[42.483091, 42.485382] lon[12.068751, 12.071492]
+
+=== CONFIRMED CHANNEL OFFSETS (for OCD importer) ===
+Channel    | First Float64 Offset | Stride | Records | Sample Rate
+-----------|---------------------|--------|---------|------------
+Int_Temp   | 4752+4 = 4756       | 16     | 456     | ~1 Hz (456 sec)
+RPM        | 12080+6 = 12086     | 16     | ~6800   | ~10 Hz (680 sec)
+GPS_Spd    | ~244120             | 16     | 5813    | ~10 Hz
+Temp_2     | ~340008             | 16     | ?       | ~10 Hz
+GPS Lat    | 449289              | 16     | 4571    | ~10 Hz (457 sec)
+GPS Lon    | 522426              | 16     | 4571    | ~10 Hz (457 sec)
+
+=== Writing OCD GPS extractor prototype ===
+  Saved prototype parser to scripts/ocd-parser-proto.js

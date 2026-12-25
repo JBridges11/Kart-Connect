@@ -1,0 +1,56 @@
+=== Finding session metadata in decoded file ===
+  "Vit..." at decoded byte 2187: Viterbo GPS .-.E.A.(
+  "Vit..." at decoded byte 2341: Viterbo GPS_MH . .T2
+  "Vit..." at decoded byte 1048512: Viterbo GPS_AD . .T2
+
+=== Session filename "4261020" in decoded ===
+  Found at decoded byte 2328
+  Context: ..   .    ..    ..x 4261020_1502_Viterbo GPS_MH . .T2 D2 FP4 . . .  P 9.(.  . 9.(.  ..9p.=    9..{ .
+  Found at decoded byte 1048499
+  Context:  .   .    ..    ... 4261020_1445_Viterbo GPS_AD . .T2 D2 FP4 . . .  ..:333  ..:..)  P.:fff  ..:... .
+
+=== Finding binary data blocks in decoded file (windows with <5% 0x20) ===
+
+=== All European GPS coords in decoded file (lat 30-70, lon -20 to 50, doubles BE) ===
+  @19522: lat=58.25098 lon=38.25098
+  @19962: lat=42.25098 lon=15.06275
+  @20226: lat=54.25098 lon=2.64069
+  @20858: lat=30.12549 lon=46.25098
+  @21226: lat=31.12549 lon=30.12549
+  @21234: lat=30.12549 lon=28.12549
+  @21250: lat=38.25098 lon=46.25098
+  @21258: lat=46.25098 lon=46.25098
+  @21770: lat=60.25098 lon=30.12549
+  @21778: lat=30.12549 lon=13.06275
+  @21970: lat=50.25098 lon=22.12549
+  @22186: lat=32.25098 lon=34.25098
+  @22194: lat=34.25098 lon=24.12549
+  @22258: lat=38.25098 lon=7.78137
+  @22314: lat=60.25098 lon=30.12549
+  @22322: lat=30.12549 lon=6.28137
+  @22394: lat=36.25098 lon=17.12549
+  @22426: lat=46.25098 lon=32.25098
+  @22434: lat=32.25098 lon=26.12549
+  @22626: lat=46.25098 lon=46.25098
+  @22858: lat=64.50196 lon=29.12549
+  @22914: lat=58.25098 lon=28.12549
+  @22938: lat=44.25098 lon=12.56275
+  @22970: lat=31.12549 lon=6.53137
+  @23018: lat=38.25098 lon=27.12549
+  @23330: lat=31.12549 lon=36.25098
+  @23338: lat=36.25098 lon=44.25098
+  @24018: lat=32.25098 lon=38.25098
+  @24514: lat=32.25098 lon=3.89069
+  @25682: lat=52.25098 lon=26.12549
+  @25722: lat=40.25098 lon=7.03137
+  @26026: lat=30.12549 lon=16.12549
+  @26042: lat=36.25098 lon=30.12549
+  @26050: lat=30.12549 lon=9.56275
+  @26202: lat=48.25098 lon=23.12549
+  @26762: lat=36.25098 lon=16.12549
+  @27610: lat=50.25098 lon=7.53137
+  @27658: lat=62.25098 lon=24.12549
+  @27906: lat=42.25098 lon=10.56275
+  @28098: lat=64.50196 lon=44.25098
+Total GPS-range doubles: 11691
+Strides: 8, 16, 24, 32, 48, 56, 64, 72, 192, 216, 232, 264, 312, 368, 440, 496, 512, 632, 680, 1168

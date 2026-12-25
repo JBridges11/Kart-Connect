@@ -35,11 +35,12 @@ export function useSubscription() {
       subscription?.trial_end != null &&
       new Date(subscription.trial_end) > new Date())
 
-  const trialDaysLeft = subscription?.status === 'trialing'
-    ? Math.max(0, Math.ceil(
-        (new Date(subscription.trial_end).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
-      ))
-    : null
+  const trialDaysLeft =
+    subscription?.status === 'trialing' && subscription?.trial_end != null
+      ? Math.max(0, Math.ceil(
+          (new Date(subscription.trial_end).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+        ))
+      : null
 
   const tier = (isActive ? subscription?.tier : null) ?? null
 
