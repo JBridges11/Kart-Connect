@@ -23,3 +23,23 @@ Thank you to everyone who has joined us since launch. Enjoy the break, eat too m
 Stop guessing. Start winning.
 kart-connect.com | @kart_connect
 #karting #merrychristmas #kartconnect #motorsport #2027season
+
+---
+
+# v2 (christmas-2026-v2.png): festive only
+
+**A**
+Merry Christmas and a happy new year from all of us at Kart Connect 🎄
+Thank you to every driver, mechanic, team manager and family who made this season so special. Rest up, eat well and enjoy time with the people who matter most.
+See you on track in 2027 🏁
+#merrychristmas #karting #kartracing #motorsport
+
+**B**
+The engines are quiet, the karts are covered and the tyres can wait. 🎅
+Wishing you and your family a very Merry Christmas and a happy new year.
+#merrychristmas #karting #kartingfamily #seasonsgreetings
+
+**C**
+From our paddock to yours, Merry Christmas! 🎄✨
+Whether you spent the season driving, spannering, timing or cheering from the fence, thank you. Enjoy the break and we'll see you in 2027.
+#merrychristmas #happynewyear #karting #motorsport
