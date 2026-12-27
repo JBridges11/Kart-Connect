@@ -32,8 +32,23 @@ export function useSessions() {
     } else {
       setOffline(false)
       setError(null)
-      setData(rows as Session[])
+      // Keep sessions that are in the local cache but not yet in the DB (pending queue)
+      const dbIds = new Set(rows.map(r => r.id))
+      const pending = (cached as unknown as Session[]).filter(s => !dbIds.has(s.id))
+      setData([...(rows as Session[]), ...pending])
       void replaceAll('sessions', rows as unknown as Record<string, unknown>[])
+      if (pending.length > 0) void cacheAll('sessions', pending as unknown as Record<string, unknown>[])
+      // Cache setups for all fetched sessions so Load Last Setup works offline
+      const sessionIds = rows.map(r => r.id)
+      if (sessionIds.length > 0) {
+        void supabase
+          .from('setups')
+          .select('*')
+          .in('session_id', sessionIds)
+          .then(({ data: fetchedSetups }) => {
+            if (fetchedSetups?.length) void cacheAll('setups', fetchedSetups as unknown as Record<string, unknown>[])
+          })
+      }
     }
     setLoading(false)
   }, [])

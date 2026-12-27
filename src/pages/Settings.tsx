@@ -14,6 +14,8 @@ import { useLanguage } from '@/contexts/LanguageContext'
 import { LANGUAGES } from '@/i18n'
 import { supabase } from '@/lib/supabase'
 import { clearUserData } from '@/lib/clearUserData'
+import { clearQueueForUser } from '@/lib/syncService'
+import { useSyncStatus } from '@/hooks/useSyncStatus'
 import { useSubscription } from '@/hooks/useSubscription'
 import { useTeamBranding } from '@/hooks/useTeamBranding'
 import { isNative } from '@/lib/native'
@@ -117,6 +119,7 @@ export function SettingsPage() {
   const { language, setLanguage, t } = useLanguage()
   const { subscription, tier, trialDaysLeft, refetch: refetchSubscription } = useSubscription()
   const { branding, save: saveBranding, uploadLogo, uploadLogoDark } = useTeamBranding()
+  const { ops: syncOps, pendingCount: syncPending, failedCount: syncFailed, flush: syncFlush, retry: syncRetry } = useSyncStatus(user?.id ?? null)
 // ── Accordion open state — persisted to sessionStorage so a mid-save auth
   //    state change (which remounts this component) doesn't collapse everything
   const OPENS_KEY = 'kc_settings_opens'
@@ -509,12 +512,23 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
   }
 
   // ── Account actions ───────────────────────────────────────────────────────
-  const [signingOut,      setSigningOut]      = useState(false)
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
-  const [deletingAccount, setDeletingAccount] = useState(false)
+  const [signingOut,         setSigningOut]         = useState(false)
+  const [signOutWarningOpen, setSignOutWarningOpen] = useState(false)
+  const [deleteModalOpen,    setDeleteModalOpen]    = useState(false)
+  const [deletingAccount,    setDeletingAccount]    = useState(false)
 
-  async function signOut() {
+  function signOut() {
+    if (syncPending > 0 || syncFailed > 0) {
+      setSignOutWarningOpen(true)
+    } else {
+      void confirmSignOut()
+    }
+  }
+
+  async function confirmSignOut() {
+    setSignOutWarningOpen(false)
     setSigningOut(true)
+    if (user?.id) await clearQueueForUser(user.id)
     await clearUserData()
     await supabase.auth.signOut()
     navigate('/login')
@@ -1051,11 +1065,50 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
         {/* ── 10. Account ────────────────────────────────────────────────── */}
         <AccSection icon={<LogOut size={14} />} title="Account" open={opens.account} onToggle={() => toggle('account')}>
           <div className="space-y-5">
+            {/* Pending sync */}
+            {(syncPending > 0 || syncFailed > 0) && (
+              <div className="rounded-card border border-amber-500/30 bg-amber-500/5 px-4 py-3 space-y-3">
+                <p className="text-xs font-heading uppercase tracking-wider text-amber-400">
+                  {syncFailed > 0 ? 'Upload Errors' : 'Changes Waiting to Upload'}
+                </p>
+                {syncPending > 0 && (
+                  <p className="text-xs text-text-muted">{syncPending} change{syncPending !== 1 ? 's' : ''} waiting to upload.</p>
+                )}
+                {syncFailed > 0 && (
+                  <div className="space-y-2">
+                    {syncOps.filter(o => o.failed).map(op => (
+                      <div key={op.id} className="flex items-start justify-between gap-3 py-2 border-t border-border-color first:border-0">
+                        <div className="min-w-0">
+                          <p className="text-xs text-text-primary font-mono capitalize">{op.type} {op.table}</p>
+                          {op.error && <p className="text-[10px] text-red-400 mt-0.5 truncate">{op.error}</p>}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void syncRetry(op.id)}
+                          className="flex-shrink-0 text-xs text-accent-primary hover:text-accent-primary/80 font-semibold transition-colors cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {syncPending > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void syncFlush()}
+                    className="text-xs text-accent-primary hover:text-accent-primary/80 font-semibold transition-colors cursor-pointer"
+                  >
+                    Upload now
+                  </button>
+                )}
+              </div>
+            )}
             {/* Sign out */}
             <button
               type="button"
               disabled={signingOut}
-              onClick={() => void signOut()}
+              onClick={() => signOut()}
               className="w-full py-2.5 px-4 bg-black text-white text-sm font-semibold rounded-card cursor-pointer hover:bg-neutral-800 transition-colors disabled:opacity-50"
             >
               {signingOut ? t('settings.signing_out') : t('settings.sign_out')}
@@ -1081,6 +1134,36 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
       </div>
 
       {/* ── Modals ────────────────────────────────────────────────────────── */}
+      {/* Sign-out warning when pending sync ops exist */}
+      {signOutWarningOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+          <div className="bg-bg-card rounded-card border border-border-color w-full max-w-sm p-6 shadow-xl space-y-4">
+            <h3 className="font-heading font-bold text-base text-text-primary flex items-center gap-2">
+              <AlertTriangle size={16} className="text-amber-400" /> Unsent Changes
+            </h3>
+            <p className="text-sm text-text-muted">
+              You have {syncPending + syncFailed} change{syncPending + syncFailed !== 1 ? 's' : ''} that {syncPending + syncFailed !== 1 ? 'haven\'t' : 'hasn\'t'} uploaded yet. They will be lost if you sign out now.
+            </p>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setSignOutWarningOpen(false)}
+                className="px-4 py-2 text-sm text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmSignOut()}
+                className="px-4 py-2 text-sm font-semibold bg-red-600 hover:bg-red-700 text-white rounded-card transition-colors cursor-pointer"
+              >
+                Sign out anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmTotpModal
         open={totpModalOpen}
         factorId={mfaFactorId}

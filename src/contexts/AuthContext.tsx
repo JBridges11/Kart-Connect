@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { User, Session } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import { clearUserData } from '@/lib/clearUserData'
+import { flushQueueForUser } from '@/lib/syncService'
 
 // Persists across clearUserData() so we can detect account switches on fresh loads.
 // Intentionally NOT in the user-scoped clearing list.
@@ -78,6 +79,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (incomingId) localStorage.setItem(LAST_USER_KEY, incomingId)
       lastUserIdRef.current = incomingId
+
+      if (event === 'SIGNED_IN' && incomingId) {
+        void flushQueueForUser(incomingId)
+      }
 
       if (event === 'USER_UPDATED') {
         // USER_UPDATED fires for any user attribute change (email, password, metadata).

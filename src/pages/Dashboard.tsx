@@ -9,6 +9,7 @@ import { useSessions } from '@/hooks/useSessions'
 import { useRaceWeekends } from '@/hooks/useRaceWeekends'
 import { useSubscription } from '@/hooks/useSubscription'
 import { supabase } from '@/lib/supabase'
+import { removeCachedItems } from '@/lib/localDB'
 import { lapMsToString, formatDate } from '@/lib/formatters'
 import { fetchRainForecast, fetchPrecipTimeline } from '@/lib/weather'
 
@@ -35,6 +36,7 @@ export function DashboardPage() {
   const [selectedSessions, setSelectedSessions] = useState<string[]>([])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [rwSelecting, setRwSelecting] = useState(false)
   const [selectedRW, setSelectedRW] = useState<string[]>([])
   const [confirmDeleteRW, setConfirmDeleteRW] = useState(false)
@@ -107,7 +109,14 @@ export function DashboardPage() {
 
   async function deleteSelected() {
     setDeleting(true)
-    await supabase.from('sessions').delete().in('id', selectedSessions)
+    setDeleteError(null)
+    const { error } = await supabase.from('sessions').delete().in('id', selectedSessions)
+    if (error) {
+      setDeleteError(error.message)
+      setDeleting(false)
+      return
+    }
+    await removeCachedItems('sessions', selectedSessions)
     setSelectedSessions([])
     setConfirmDelete(false)
     setDeleting(false)
@@ -532,12 +541,15 @@ export function DashboardPage() {
               )}
               <button
                 type="button"
-                onClick={() => { setSelectedSessions([]); setConfirmDelete(false) }}
+                onClick={() => { setSelectedSessions([]); setConfirmDelete(false); setDeleteError(null) }}
                 className="text-xs text-text-muted hover:text-text-primary cursor-pointer transition-colors"
               >
                 Clear
               </button>
             </div>
+            {deleteError && (
+              <p className="text-xs text-red-500 mt-1">{deleteError}</p>
+            )}
           </div>
         )
       })()}

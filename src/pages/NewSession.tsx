@@ -13,6 +13,9 @@ import { fetchWeatherForTrack, wmoToFormDescription, precipToConditions } from '
 import type { WeatherDescription } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { supabase } from '@/lib/supabase'
+import { enqueueSyncOp, cacheAll, getCached, getCachedBySession } from '@/lib/localDB'
+import { setSaving as setGlobalSaving, setUnsavedInput } from '@/lib/updateReload'
+import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { setupDefaults } from '@/lib/setupDefaults'
 import { formatDate, lapMsToString } from '@/lib/formatters'
 import { TrackWeather, shortLocation } from '@/pages/Tracks'
@@ -105,6 +108,7 @@ export function NewSessionPage() {
   const navigate    = useNavigate()
   const [searchParams] = useSearchParams()
   const { user }    = useAuth()
+  const isOnline    = useOnlineStatus()
 
   const [state, setState] = useState<WizardState>(() => {
     const base = loadState()
@@ -135,6 +139,8 @@ export function NewSessionPage() {
   const [wxLoading, setWxLoading] = useState(false)
   const [wxError,   setWxError]   = useState(false)
   const [wxFetched, setWxFetched] = useState(false)
+  const [wxOffline, setWxOffline] = useState(false)
+  const [loadSetupError, setLoadSetupError] = useState<string | null>(null)
   const weatherAppliedRef = useRef(false)
 
   const [prevPressureRec, setPrevPressureRec] = useState<{
@@ -145,17 +151,26 @@ export function NewSessionPage() {
   const { data: karts,  refetch: refetchKarts  } = useKarts()
   const { data: sessions } = useSessions()
 
+  // Block auto-reload while the wizard is mounted — it always has unsaved input.
+  useEffect(() => {
+    setUnsavedInput(true)
+    return () => setUnsavedInput(false)
+  }, [])
+
   // Auto-fetch weather when entering step 3 — works even without stored coordinates
   // (falls back to geocoding the track name via Nominatim)
   useEffect(() => {
     if (state.step !== 3) return
     const track = tracks.find(t => t.id === state.trackId)
     if (!track) return
+    if (!isOnline) { setWxOffline(true); return }
+    setWxOffline(false)
     if (weatherAppliedRef.current) return
     weatherAppliedRef.current = true
     setWxLoading(true)
     setWxError(false)
-    void fetchWeatherForTrack(track.lat, track.lng, track.location ?? track.name)
+    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8_000))
+    void Promise.race([fetchWeatherForTrack(track.lat, track.lng, track.location ?? track.name), timeout])
       .then(w => {
         if (!w) { setWxError(true); return }
         const description = wmoToFormDescription(w.code) as WeatherDescription
@@ -174,7 +189,7 @@ export function NewSessionPage() {
       })
       .catch(() => setWxError(true))
       .finally(() => setWxLoading(false))
-  }, [state.step, state.trackId, tracks]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.step, state.trackId, tracks, isOnline]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // When entering Step 5 (Base Setup), look up the previous session in this event
   // and calculate recommended cold pressures to show alongside the tyre pressure inputs
@@ -210,14 +225,17 @@ export function NewSessionPage() {
   }, [state.step, state.eventId, sessions])
 
   function retryWeather() {
+    if (!isOnline) return
     weatherAppliedRef.current = false
     setWxFetched(false)
+    setWxOffline(false)
     // trigger the effect by bumping step (no-op visually)
     const track = tracks.find(t => t.id === state.trackId)
     if (!track) return
     setWxLoading(true)
     setWxError(false)
-    void fetchWeatherForTrack(track.lat, track.lng, track.location ?? track.name)
+    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8_000))
+    void Promise.race([fetchWeatherForTrack(track.lat, track.lng, track.location ?? track.name), timeout])
       .then(w => {
         if (!w) { setWxError(true); return }
         const description = wmoToFormDescription(w.code) as WeatherDescription
@@ -326,7 +344,18 @@ export function NewSessionPage() {
         .limit(1)
 
       if (!sessions?.length) {
-        setState(prev => prev.step >= 5 ? prev : ({ ...prev, baseSetup: { ...setupDefaults } }))
+        // No previous sessions — use kart identifiers so chassis_type / engine_type are always set
+        const kart = karts.find(k => k.id === state.kartId)
+        const kartIds: Partial<SetupFormData> = kart ? {
+          driver_name:    kart.driver_name ?? null,
+          chassis_type:   kart.chassis_type,
+          chassis_make:   kart.kart_make ?? null,
+          chassis_number: kart.chassis_number ?? null,
+          engine_type:    kart.engine_type,
+          engine_make:    kart.engine_make ?? null,
+          engine_number:  kart.engine_number ?? null,
+        } : {}
+        setState(prev => prev.step >= 5 ? prev : ({ ...prev, baseSetup: { ...setupDefaults, ...kartIds } }))
         setSetupLoadKey(k => k + 1)
         return
       }
@@ -338,6 +367,8 @@ export function NewSessionPage() {
         .select('*')
         .eq('session_id', last.id)
         .maybeSingle()
+
+      if (setup) await cacheAll('setups', [setup as Record<string, unknown>])
 
       const kart = karts.find(k => k.id === state.kartId)
       const kartIdentifiers: Partial<SetupFormData> = kart ? {
@@ -402,6 +433,7 @@ export function NewSessionPage() {
 
   async function createTrack() {
     if (!newTrackName.trim()) return
+    if (!navigator.onLine) { setNewTrackError('You need to be online to add a new track.'); return }
     setNewTrackError(null)
     const { data, error } = await supabase.from('tracks').insert({
       user_id: user!.id,
@@ -427,6 +459,7 @@ export function NewSessionPage() {
 
   async function createKart() {
     if (!newKartMake.trim() || !newKartModel.trim() || !newEngineMake.trim() || !newKartClass.trim()) return
+    if (!navigator.onLine) { setNewKartError('You need to be online to add a new driver or kart.'); return }
     setNewKartError(null)
     const nickname     = `${newKartMake.trim()} ${newKartModel.trim()}`
     const chassis_type = nickname
@@ -457,69 +490,173 @@ export function NewSessionPage() {
     }
   }
 
-  const loadLastSetup = useCallback(async () => {
-    if (!state.trackId || !state.kartId) return
-    const { data } = await supabase
-      .from('sessions')
-      .select('id, best_lap_time_ms, session_date, setups(*)')
-      .eq('track_id', state.trackId)
-      .eq('kart_id', state.kartId)
-      .order('session_date', { ascending: false })
-      .limit(1)
-      .single()
+  const loadLastSetup = useCallback(async (): Promise<boolean> => {
+    if (!state.trackId || !state.kartId) return false
+    setLoadSetupError(null)
 
-    if (data?.setups) {
-      const s = Array.isArray(data.setups) ? data.setups[0] : data.setups
-      if (s) {
-        const { id: _id, session_id: _sid, created_at: _ca, ...rest } = s as Record<string, unknown>
-        update({ baseSetup: rest as Partial<SetupFormData>, loadedFromSession: true })
+    async function fromCache(): Promise<boolean> {
+      const allSessions = await getCached('sessions') as Array<Record<string, unknown>>
+      const withTrack    = allSessions.filter(s => s.kart_id === state.kartId && s.track_id === state.trackId)
+      const withoutTrack = allSessions.filter(s => s.kart_id === state.kartId && s.track_id !== state.trackId)
+      const sorted = [...withTrack, ...withoutTrack].sort((a, b) =>
+        new Date(b.created_at as string).getTime() - new Date(a.created_at as string).getTime()
+      )
+      for (const sess of sorted) {
+        const setups = await getCachedBySession('setups', sess.id as string)
+        if (setups.length > 0) {
+          const { id: _i, session_id: _s, created_at: _c, user_id: _u, ...rest } = setups[0]
+          update({ baseSetup: rest as Partial<SetupFormData>, loadedFromSession: true })
+          return true
+        }
       }
+      setLoadSetupError('No saved setup for this kart on this device yet.')
+      return false
     }
-  }, [state.trackId, state.kartId])
+
+    if (!navigator.onLine) return fromCache()
+
+    try {
+      const timeoutSignal = new Promise<null>(resolve => setTimeout(() => resolve(null), 5_000))
+      const query = supabase
+        .from('sessions')
+        .select('id, best_lap_time_ms, session_date, setups(*)')
+        .eq('track_id', state.trackId)
+        .eq('kart_id', state.kartId)
+        .order('session_date', { ascending: false })
+        .limit(1)
+        .single()
+      const result = await Promise.race([query, timeoutSignal])
+      if (result === null) return fromCache()
+      const { data } = result as { data: unknown; error: unknown }
+      if (data && (data as Record<string, unknown>).setups) {
+        const rawSetups = (data as Record<string, unknown>).setups
+        const s = Array.isArray(rawSetups) ? rawSetups[0] : rawSetups
+        if (s) {
+          await cacheAll('setups', [s as Record<string, unknown>])
+          const { id: _i, session_id: _s, created_at: _c, ...rest } = s as Record<string, unknown>
+          update({ baseSetup: rest as Partial<SetupFormData>, loadedFromSession: true })
+          return true
+        }
+      }
+      return fromCache()
+    } catch {
+      return fromCache()
+    }
+  }, [state.trackId, state.kartId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  function isNetworkError(e: unknown): boolean {
+    const msg = e instanceof Error ? e.message : String(e)
+    return msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('network')
+  }
+
+  async function queueNewSession(sessionDataWithId: Record<string, unknown>, sessionId: string, setupId: string) {
+    // Enrich the cached row with created_at and synthetic join objects so the sidebar
+    // and event page work offline (they access session.track.name, session.kart.nickname,
+    // and sort by created_at). The enqueued op stays clean for the DB insert.
+    const track = tracks.find(t => t.id === state.trackId)
+    const kart  = karts.find(k => k.id === state.kartId)
+    const cachedSession = {
+      ...sessionDataWithId,
+      created_at: new Date().toISOString(),
+      track: track ? { name: track.name, country: track.country, location: (track as unknown as { location?: unknown }).location ?? null } : null,
+      kart:  kart  ? { nickname: kart.nickname, chassis_type: kart.chassis_type, driver_name: kart.driver_name ?? null, kart_class: kart.kart_class ?? null } : null,
+    }
+    await cacheAll('sessions', [cachedSession])
+    await enqueueSyncOp({ user_id: user!.id, table: 'sessions', type: 'insert', data: sessionDataWithId })
+    // Always queue the setup insert. Pull kart identifiers directly from the karts list
+    // so they're present even if loadSetupForKart hasn't finished (e.g. offline hang).
+    const kartForSetup = karts.find(k => k.id === state.kartId)
+    const kartIds: Partial<SetupFormData> = kartForSetup ? {
+      driver_name:    kartForSetup.driver_name ?? null,
+      chassis_type:   kartForSetup.chassis_type,
+      chassis_make:   kartForSetup.kart_make ?? null,
+      chassis_number: kartForSetup.chassis_number ?? null,
+      engine_type:    kartForSetup.engine_type,
+      engine_make:    kartForSetup.engine_make ?? null,
+      engine_number:  kartForSetup.engine_number ?? null,
+    } : {}
+    const setupData = { id: setupId, session_id: sessionId, ...state.baseSetup, ...kartIds }
+    await cacheAll('setups', [setupData as Record<string, unknown>])
+    await enqueueSyncOp({ user_id: user!.id, table: 'setups', type: 'insert', data: setupData as Record<string, unknown> })
+  }
 
   async function handleSave() {
     setSaving(true)
     setSaveError(null)
+    setGlobalSaving(true)
+    const offline = !navigator.onLine
     try {
-      // Count existing sessions for this event to assign the correct test number
-      const { count: existingCount } = await supabase
-        .from('sessions')
-        .select('*', { count: 'exact', head: true })
-        .eq('event_id', state.eventId)
-      const sessionNumber = (existingCount ?? 0) + 1
+      let sessionNumber = 1
+      if (!offline) {
+        try {
+          const { count: existingCount } = await supabase
+            .from('sessions')
+            .select('*', { count: 'exact', head: true })
+            .eq('event_id', state.eventId)
+          sessionNumber = (existingCount ?? 0) + 1
+        } catch {
+          const cached = await getCached('sessions')
+          sessionNumber = cached.filter(s => (s as Record<string, unknown>).event_id === state.eventId).length + 1
+        }
+      } else {
+        const cached = await getCached('sessions')
+        sessionNumber = cached.filter(s => (s as Record<string, unknown>).event_id === state.eventId).length + 1
+      }
 
-      const { data: sessionRows, error: sessionErr } = await supabase
-        .from('sessions')
-        .insert([{
-          user_id:             user!.id,
-          track_id:            state.trackId!,
-          kart_id:             state.kartId!,
-          event_id:            state.eventId,
-          event_name:          state.sessionMeta.event_name,
-          session_date:        state.sessionMeta.session_date,
-          conditions:          state.sessionMeta.conditions,
-          weather_description: state.sessionMeta.weather_description,
-          altitude_m:          state.sessionMeta.altitude_m,
-          air_temp_c:          state.sessionMeta.air_temp_c,
-          humidity_pct:        state.sessionMeta.humidity_pct,
-          wind_speed_mph:      state.sessionMeta.wind_speed_mph,
-          notes:               state.sessionMeta.notes,
-          session_name:        `Test ${sessionNumber}`,
-          session_type:        'testing' as const,
-          best_lap_time_ms:    null,
-          total_laps:          null,
-        }])
-        .select()
+      const sessionData = {
+        user_id:             user!.id,
+        track_id:            state.trackId!,
+        kart_id:             state.kartId!,
+        event_id:            state.eventId,
+        event_name:          state.sessionMeta.event_name,
+        session_date:        state.sessionMeta.session_date,
+        conditions:          state.sessionMeta.conditions,
+        weather_description: state.sessionMeta.weather_description,
+        altitude_m:          state.sessionMeta.altitude_m,
+        air_temp_c:          state.sessionMeta.air_temp_c,
+        humidity_pct:        state.sessionMeta.humidity_pct,
+        wind_speed_mph:      state.sessionMeta.wind_speed_mph,
+        notes:               state.sessionMeta.notes,
+        session_name:        `Test ${sessionNumber}`,
+        session_type:        'testing' as const,
+        best_lap_time_ms:    null,
+        total_laps:          null,
+      }
 
-      if (sessionErr) throw sessionErr
+      const sessionId = crypto.randomUUID()
+      const setupId = crypto.randomUUID()
+      const sessionDataWithId = { id: sessionId, ...sessionData }
 
-      const sessionId = (sessionRows?.[0] as Record<string, unknown>)?.id as string
-      if (sessionId && state.baseSetup.chassis_type && state.baseSetup.engine_type) {
-        const { error: setupErr } = await supabase.from('setups').insert({
-          session_id: sessionId,
-          ...state.baseSetup,
-        })
-        if (setupErr) throw setupErr
+      if (!offline) {
+        try {
+          const { error: sessionErr } = await supabase
+            .from('sessions')
+            .insert([sessionDataWithId])
+          if (sessionErr) throw new Error(sessionErr.message)
+          const kartForSetup = karts.find(k => k.id === state.kartId)
+          const kartIdsOnline: Partial<SetupFormData> = kartForSetup ? {
+            driver_name:    kartForSetup.driver_name ?? null,
+            chassis_type:   kartForSetup.chassis_type,
+            chassis_make:   kartForSetup.kart_make ?? null,
+            chassis_number: kartForSetup.chassis_number ?? null,
+            engine_type:    kartForSetup.engine_type,
+            engine_make:    kartForSetup.engine_make ?? null,
+            engine_number:  kartForSetup.engine_number ?? null,
+          } : {}
+          const setupPayload = { id: setupId, session_id: sessionId, ...state.baseSetup, ...kartIdsOnline }
+          const { error: setupErr } = await supabase.from('setups').insert(setupPayload)
+          if (setupErr) throw new Error(setupErr.message)
+          void cacheAll('sessions', [sessionDataWithId])
+          void cacheAll('setups', [setupPayload as Record<string, unknown>])
+        } catch (e) {
+          if (isNetworkError(e)) {
+            await queueNewSession(sessionDataWithId as Record<string, unknown>, sessionId, setupId)
+          } else {
+            throw e
+          }
+        }
+      } else {
+        await queueNewSession(sessionDataWithId as Record<string, unknown>, sessionId, setupId)
       }
 
       localStorage.removeItem(STORAGE_KEY)
@@ -533,6 +670,8 @@ export function NewSessionPage() {
             : JSON.stringify(e)
       setSaveError(msg)
       setSaving(false)
+    } finally {
+      setGlobalSaving(false)
     }
   }
 
@@ -813,6 +952,11 @@ export function NewSessionPage() {
               {/* ── Live weather card ── */}
               <div>
                 <p className="font-heading text-xs uppercase tracking-wider text-text-muted mb-2">Live Weather</p>
+                {wxOffline ? (
+                  <p className="text-sm text-text-muted bg-bg-elevated border border-border-color rounded-card px-3 py-2.5">
+                    Live weather isn't available offline. Choose the sky conditions below.
+                  </p>
+                ) : (
                 <Card>
                   {wxLoading ? (
                     <div className="flex items-center gap-2 text-sm text-text-muted py-1">
@@ -896,6 +1040,7 @@ export function NewSessionPage() {
                     </div>
                   )}
                 </Card>
+                )}
               </div>
 
               {/* Weather description */}
@@ -942,15 +1087,18 @@ export function NewSessionPage() {
               Load the last setup for this track + kart as a starting point, or begin with defaults.
             </p>
             <div className="flex flex-col sm:flex-row gap-3">
-              <Button onClick={() => void loadLastSetup().then(nextStep)} className="flex-1">
+              <Button onClick={() => void loadLastSetup().then(ok => { if (ok) nextStep() })} className="flex-1">
                 Load Last Setup
               </Button>
               <Button variant="secondary" onClick={nextStep} className="flex-1">
                 Start from Defaults
               </Button>
             </div>
-            {state.loadedFromSession && (
+            {state.loadedFromSession && !loadSetupError && (
               <p className="text-xs text-green-400">✓ Last setup loaded successfully</p>
+            )}
+            {loadSetupError && (
+              <p className="text-xs text-text-muted">{loadSetupError}</p>
             )}
           </div>
         )}

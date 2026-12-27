@@ -15,6 +15,7 @@ import { useLapTimes } from '@/hooks/useLapTimes'
 import { useSetupChanges } from '@/hooks/useSetupChanges'
 import { useTeamBranding } from '@/hooks/useTeamBranding'
 import { supabase } from '@/lib/supabase'
+import { saveSetupChange, addLapOp, deleteLapOp } from '@/lib/syncService'
 import { lapMsToString, lapMsDelta, formatDate } from '@/lib/formatters'
 import type { SetupFormData, PressureUnit, TempUnit, SpeedUnit } from '@/types'
 import {
@@ -270,16 +271,13 @@ export function SessionDetailPage() {
       patch.low_speed_kph = Math.round(scanResult.low_speed * factor * 100) / 100
     }
     if (Object.keys(patch).length > 0) {
-      await supabase.from('setups').update(patch).eq('id', setup.id)
+      await saveSetupChange(id, setup.id, patch)
     }
     if (scanResult.best_lap_time) {
       const { stringToLapMs } = await import('@/lib/formatters')
       const ms = stringToLapMs(scanResult.best_lap_time)
       if (ms) {
-        const nextNum = lapTimes.length > 0 ? Math.max(...lapTimes.map(l => l.lap_number)) + 1 : 1
-        await supabase.from('lap_times').insert({ session_id: id, lap_number: nextNum, lap_time_ms: ms, notes: 'Scanned from dashboard' })
-        const bestMs = lapTimes.length > 0 ? Math.min(ms, ...lapTimes.map(l => l.lap_time_ms)) : ms
-        await supabase.from('sessions').update({ best_lap_time_ms: bestMs, total_laps: nextNum }).eq('id', id)
+        await addLapOp(id, ms, 'Scanned from dashboard', lapTimes)
         void refetchSession()
         void refetchLaps()
       }
@@ -387,34 +385,26 @@ export function SessionDetailPage() {
     if (!ms || !id) { setLapInputError(true); return }
     setLapInputError(false)
     setSavingLap(true)
-    const nextNum = lapTimes.length > 0 ? Math.max(...lapTimes.map(l => l.lap_number)) + 1 : 1
-    await supabase.from('lap_times').insert({ session_id: id, lap_number: nextNum, lap_time_ms: ms, notes: null })
-    // Always recalculate best from all manager-entered laps — overrides any incorrect driver-submitted value
-    const bestMs = lapTimes.length > 0 ? Math.min(ms, ...lapTimes.map(l => l.lap_time_ms)) : ms
-    await supabase.from('sessions').update({ best_lap_time_ms: bestMs, total_laps: nextNum }).eq('id', id)
-    void refetchSession()
-    void refetchLaps()
+    try {
+      await addLapOp(id, ms, null, lapTimes)
+      void refetchSession()
+      void refetchLaps()
+    } catch (err) {
+      console.error('[addLap] error:', err)
+    }
     setLapInput('')
     setSavingLap(false)
   }
 
   async function deleteLap(lapId: string) {
     if (!id) return
-    await supabase.from('lap_times').delete().eq('id', lapId)
-    // Renumber remaining laps sequentially (sorted by original lap_number)
-    const remaining = lapTimes
-      .filter(l => l.id !== lapId)
-      .sort((a, b) => a.lap_number - b.lap_number)
-    // Run renumbers one at a time to avoid race conditions
-    for (let i = 0; i < remaining.length; i++) {
-      await supabase.from('lap_times').update({ lap_number: i + 1 }).eq('id', remaining[i].id)
+    try {
+      await deleteLapOp(lapId, id, lapTimes)
+      await refetchSession()
+      await refetchLaps()
+    } catch (err) {
+      console.error('[deleteLap] error:', err)
     }
-    const bestMs    = remaining.length > 0 ? Math.min(...remaining.map(l => l.lap_time_ms)) : null
-    const totalLaps = remaining.length
-    await supabase.from('sessions').update({ best_lap_time_ms: bestMs, total_laps: totalLaps }).eq('id', id)
-    // Await both refetches so they read the fully-updated DB state
-    await refetchSession()
-    await refetchLaps()
   }
 
   // localStorage draft key — one entry per session, persists across refreshes
@@ -430,13 +420,11 @@ export function SessionDetailPage() {
     setSaving(true)
     setSetupSaveError(null)
     const safe = stripModalOwned(data)
-    const current = setupRef.current
-    const { error: saveErr } = current
-      ? await supabase.from('setups').update(safe).eq('id', current.id)
-      : await supabase.from('setups').insert({ session_id: id, ...safe })
-    if (saveErr) {
-      console.error('[saveSetup] error:', saveErr.message)
-      setSetupSaveError('Setup could not be saved — ' + saveErr.message)
+    try {
+      await saveSetupChange(id, setupRef.current?.id ?? null, safe as Record<string, unknown>)
+    } catch (err) {
+      console.error('[saveSetup] error:', err)
+      setSetupSaveError('Setup could not be saved — ' + String(err))
       setSaving(false)
       return
     }
@@ -445,7 +433,6 @@ export function SessionDetailPage() {
     setSaving(false)
     setEditSetupOpen(false)
     setAutoSaveStatus('saved')
-    // Navigate back to the event page (tests list) if this session belongs to an event
     if (session?.event_id) {
       navigate(`/events/${session.event_id}`)
     }
@@ -457,19 +444,16 @@ export function SessionDetailPage() {
     const data = pendingSetup.current
     if (!data || !id) return
     setAutoSaveStatus('saving')
-    const current = setupRef.current
-    const { error } = current
-      ? await supabase.from('setups').update(data).eq('id', current.id)
-      : await supabase.from('setups').insert({ session_id: id, ...data })
-    if (!error) {
-      // Keep draft in localStorage — still the freshest copy if page refreshes
+    try {
+      await saveSetupChange(id, setupRef.current?.id ?? null, data as Record<string, unknown>)
       saveDraftToStorage(data)
       await refetchSetup()
       setAutoSaveStatus('saved')
       setTimeout(() => setAutoSaveStatus('idle'), 3000)
-    } else {
-      console.warn('[autoSave] error:', error.message)
+    } catch (err) {
+      console.warn('[autoSave] error:', err)
       setAutoSaveStatus('idle')
+      setSetupSaveError('Auto-save failed — ' + (err instanceof Error ? err.message : String(err)))
     }
   }, [id, refetchSetup]) // no `setup` dependency — we use setupRef instead
 
@@ -523,9 +507,9 @@ export function SessionDetailPage() {
   // dismisses the modal. engineMonEverOpened guards against saving the empty
   // initial state before the modal has ever been opened.
   useEffect(() => {
-    if (!engineMonEverOpened.current || !setup?.id) return
+    if (!engineMonEverOpened.current || !setup?.id || !id) return
     const timer = setTimeout(() => {
-      void supabase.from('setups').update({
+      saveSetupChange(id, setup.id, {
         max_engine_temp_c:  inputTempToC(emMaxEngineTemp,  tempUnit),
         low_engine_temp_c:  inputTempToC(emLowEngineTemp,  tempUnit),
         max_exhaust_temp_c: inputTempToC(emMaxExhaustTemp, tempUnit),
@@ -534,7 +518,9 @@ export function SessionDetailPage() {
         low_rpm:      emLowRpm  ? Number(emLowRpm)  : null,
         top_speed_kph: inputSpeedToKph(emMaxSpeed, speedUnit),
         low_speed_kph: inputSpeedToKph(emLowSpeed, speedUnit),
-      }).eq('id', setup.id)
+      }).catch((err: unknown) => {
+        setSetupSaveError('Auto-save failed — ' + (err instanceof Error ? err.message : String(err)))
+      })
     }, 600)
     return () => clearTimeout(timer)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -543,14 +529,16 @@ export function SessionDetailPage() {
   // ── Auto-save hot pressures ───────────────────────────────────────────────────
   // Same pattern — hotPressureOpen intentionally excluded from deps.
   useEffect(() => {
-    if (!hotPressureEverOpened.current || !setup?.id) return
+    if (!hotPressureEverOpened.current || !setup?.id || !id) return
     const timer = setTimeout(() => {
-      void supabase.from('setups').update({
+      saveSetupChange(id, setup.id, {
         hot_pressure_fl: hotFL ? Number(hotFL) : null,
         hot_pressure_fr: hotFR ? Number(hotFR) : null,
         hot_pressure_rl: hotRL ? Number(hotRL) : null,
         hot_pressure_rr: hotRR ? Number(hotRR) : null,
-      }).eq('id', setup.id)
+      }).catch((err: unknown) => {
+        setSetupSaveError('Auto-save failed — ' + (err instanceof Error ? err.message : String(err)))
+      })
     }, 600)
     return () => clearTimeout(timer)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -569,14 +557,17 @@ export function SessionDetailPage() {
   async function saveHotPressures() {
     if (!id || !setup) return
     setSavingHot(true)
-    const patch = {
-      hot_pressure_fl: hotFL ? Number(hotFL) : null,
-      hot_pressure_fr: hotFR ? Number(hotFR) : null,
-      hot_pressure_rl: hotRL ? Number(hotRL) : null,
-      hot_pressure_rr: hotRR ? Number(hotRR) : null,
+    try {
+      await saveSetupChange(id, setup.id, {
+        hot_pressure_fl: hotFL ? Number(hotFL) : null,
+        hot_pressure_fr: hotFR ? Number(hotFR) : null,
+        hot_pressure_rl: hotRL ? Number(hotRL) : null,
+        hot_pressure_rr: hotRR ? Number(hotRR) : null,
+      })
+      await refetchSetup()
+    } catch (err) {
+      setSetupSaveError('Could not save pressures — ' + (err instanceof Error ? err.message : String(err)))
     }
-    await supabase.from('setups').update(patch).eq('id', setup.id)
-    await refetchSetup()
     setSavingHot(false)
     setHotPressureOpen(false)
   }
@@ -599,17 +590,21 @@ export function SessionDetailPage() {
   async function saveEngineMon() {
     if (!id || !setup) return
     setSavingEngineMon(true)
-    await supabase.from('setups').update({
-      max_engine_temp_c:  inputTempToC(emMaxEngineTemp,  tempUnit),
-      low_engine_temp_c:  inputTempToC(emLowEngineTemp,  tempUnit),
-      max_exhaust_temp_c: inputTempToC(emMaxExhaustTemp, tempUnit),
-      low_exhaust_temp_c: inputTempToC(emLowExhaustTemp, tempUnit),
-      max_rpm:            emMaxRpm   ? Number(emMaxRpm)   : null,
-      low_rpm:            emLowRpm   ? Number(emLowRpm)   : null,
-      top_speed_kph:      inputSpeedToKph(emMaxSpeed, speedUnit),
-      low_speed_kph:      inputSpeedToKph(emLowSpeed, speedUnit),
-    }).eq('id', setup.id)
-    await refetchSetup()
+    try {
+      await saveSetupChange(id, setup.id, {
+        max_engine_temp_c:  inputTempToC(emMaxEngineTemp,  tempUnit),
+        low_engine_temp_c:  inputTempToC(emLowEngineTemp,  tempUnit),
+        max_exhaust_temp_c: inputTempToC(emMaxExhaustTemp, tempUnit),
+        low_exhaust_temp_c: inputTempToC(emLowExhaustTemp, tempUnit),
+        max_rpm:            emMaxRpm   ? Number(emMaxRpm)   : null,
+        low_rpm:            emLowRpm   ? Number(emLowRpm)   : null,
+        top_speed_kph:      inputSpeedToKph(emMaxSpeed, speedUnit),
+        low_speed_kph:      inputSpeedToKph(emLowSpeed, speedUnit),
+      })
+      await refetchSetup()
+    } catch (err) {
+      setSetupSaveError('Could not save monitor data — ' + (err instanceof Error ? err.message : String(err)))
+    }
     setSavingEngineMon(false)
     setEngineMonOpen(false)
   }

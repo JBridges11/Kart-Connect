@@ -5,6 +5,7 @@ import { PageWrapper } from '@/components/layout/PageWrapper'
 import { Badge, Button } from '@/components/ui'
 import { supabase } from '@/lib/supabase'
 import { lapMsToString, formatDate } from '@/lib/formatters'
+import { getCached, cacheAll, removeCachedItems } from '@/lib/localDB'
 import type { Session } from '@/types'
 
 const TOTAL_SLOTS = 8
@@ -23,10 +24,18 @@ export function EventDetailPage() {
   const [selected, setSelected]         = useState<string[]>([])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting]         = useState(false)
+  const [deleteError, setDeleteError]   = useState<string | null>(null)
 
   async function deleteSelected() {
     setDeleting(true)
-    await supabase.from('sessions').delete().in('id', selected)
+    setDeleteError(null)
+    const { error } = await supabase.from('sessions').delete().in('id', selected)
+    if (error) {
+      setDeleteError(error.message)
+      setDeleting(false)
+      return
+    }
+    await removeCachedItems('sessions', selected)
     setSessions(prev => prev.filter(s => !selected.includes(s.id)))
     setSelected([])
     setConfirmDelete(false)
@@ -35,31 +44,79 @@ export function EventDetailPage() {
 
   useEffect(() => {
     if (!eventId) return
-    supabase
-      .from('sessions')
-      .select('*, track:tracks(name, country), kart:karts(nickname, chassis_type, driver_name, kart_class)')
-      .eq('event_id', eventId)
-      .order('created_at', { ascending: true })
-      .then(async ({ data }) => {
-        const rows = (data ?? []) as Session[]
-        setSessions(rows)
+    void (async () => {
+      // Show cached sessions immediately so the page is usable offline
+      const cached = await getCached('sessions')
+      const cachedRows = (cached as unknown as Session[])
+        .filter(s => (s as unknown as { event_id: string }).event_id === eventId)
+        .sort((a, b) => {
+          const ta = new Date((a as unknown as { created_at?: string }).created_at ?? 0).getTime()
+          const tb = new Date((b as unknown as { created_at?: string }).created_at ?? 0).getTime()
+          return ta - tb
+        })
+      if (cachedRows.length > 0) {
+        setSessions(cachedRows)
+        const cachedSetups = await getCached('setups')
+        const cacheMap: Record<string, string | null> = {}
+        const cachedIds = cachedRows.map(s => s.id)
+        for (const s of cachedSetups) {
+          if (cachedIds.includes(s.session_id as string)) {
+            cacheMap[s.session_id as string] = (s.driver_name as string | null) ?? null
+          }
+        }
+        setDriverNames(cacheMap)
+        setLoading(false)
+      }
 
-        // Fetch driver names from setups (overrides kart default if set per session)
-        if (rows.length > 0) {
-          const ids = rows.map(s => s.id)
-          const { data: setups } = await supabase
-            .from('setups')
-            .select('session_id, driver_name')
-            .in('session_id', ids)
+      // Then fetch from Supabase and update if successful
+      const { data, error } = await supabase
+        .from('sessions')
+        .select('*, track:tracks(name, country), kart:karts(nickname, chassis_type, driver_name, kart_class)')
+        .eq('event_id', eventId)
+        .order('created_at', { ascending: true })
+
+      if (!error && data) {
+        const rows = data as Session[]
+        const dbIds = new Set(rows.map(r => r.id))
+
+        // Keep locally cached sessions for this event that aren't in the DB yet (pending queue)
+        const allCached = await getCached('sessions')
+        const pendingRows = (allCached as unknown as Session[])
+          .filter(s => !dbIds.has(s.id) && (s as unknown as { event_id: string }).event_id === eventId)
+          .sort((a, b) => {
+            const ta = new Date((a as unknown as { created_at?: string }).created_at ?? 0).getTime()
+            const tb = new Date((b as unknown as { created_at?: string }).created_at ?? 0).getTime()
+            return ta - tb
+          })
+        const merged = [...rows, ...pendingRows]
+        setSessions(merged)
+
+        if (merged.length > 0) {
+          const dbSessionIds = rows.map(s => s.id)
           const map: Record<string, string | null> = {}
-          for (const s of setups ?? []) {
-            map[s.session_id] = s.driver_name ?? null
+          if (dbSessionIds.length > 0) {
+            const { data: setups } = await supabase
+              .from('setups')
+              .select('*')
+              .in('session_id', dbSessionIds)
+            for (const s of setups ?? []) { map[s.session_id] = s.driver_name ?? null }
+            if (setups?.length) void cacheAll('setups', setups as unknown as Record<string, unknown>[])
+          }
+          if (pendingRows.length > 0) {
+            const cachedSetups = await getCached('setups')
+            const pendingIds = new Set(pendingRows.map(s => s.id))
+            for (const s of cachedSetups) {
+              if (pendingIds.has(s.session_id as string)) {
+                map[s.session_id as string] = (s.driver_name as string | null) ?? null
+              }
+            }
           }
           setDriverNames(map)
         }
+      }
 
-        setLoading(false)
-      })
+      setLoading(false)
+    })()
   }, [eventId])
 
 
@@ -147,10 +204,13 @@ export function EventDetailPage() {
               </div>
             )}
 
-            <Button size="sm" variant="ghost" onClick={() => { setSelected([]); setConfirmDelete(false) }}>
+            <Button size="sm" variant="ghost" onClick={() => { setSelected([]); setConfirmDelete(false); setDeleteError(null) }}>
               Clear
             </Button>
           </div>
+          {deleteError && (
+            <p className="text-xs text-red-500 mt-1 px-1">{deleteError}</p>
+          )}
         </div>
       )}
 

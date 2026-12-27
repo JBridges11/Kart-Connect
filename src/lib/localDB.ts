@@ -13,11 +13,14 @@ interface KartConnectDB extends DBSchema {
 
 export interface SyncOperation {
   id: string
+  user_id: string
   table: string
   type: 'insert' | 'update' | 'delete'
   data: Record<string, unknown>
   created_at: string
   retries: number
+  failed: boolean
+  error?: string
 }
 
 let dbPromise: Promise<IDBPDatabase<KartConnectDB>> | null = null
@@ -81,15 +84,25 @@ export async function getCachedBySession(
   return db.getAllFromIndex(store, 'by_session', sessionId)
 }
 
-export async function enqueueSyncOp(op: Omit<SyncOperation, 'id' | 'created_at' | 'retries'>) {
+export async function removeCachedItems(store: StoreName, ids: string[]): Promise<void> {
+  if (!ids.length) return
+  const db = await getDB()
+  const tx = db.transaction(store, 'readwrite')
+  await Promise.all(ids.map(id => tx.store.delete(id)))
+  await tx.done
+}
+
+export async function enqueueSyncOp(op: Omit<SyncOperation, 'id' | 'created_at' | 'retries' | 'failed'>) {
   const db = await getDB()
   const full: SyncOperation = {
     ...op,
     id: crypto.randomUUID(),
     created_at: new Date().toISOString(),
     retries: 0,
+    failed: false,
   }
   await db.put('sync_queue', full)
+  window.dispatchEvent(new CustomEvent('kc-sync-queue-change'))
   return full
 }
 
@@ -103,10 +116,30 @@ export async function removeSyncOp(id: string) {
   await db.delete('sync_queue', id)
 }
 
+export async function updateSyncOp(id: string, changes: Partial<SyncOperation>): Promise<void> {
+  const db = await getDB()
+  const existing = await db.get('sync_queue', id)
+  if (!existing) return
+  await db.put('sync_queue', { ...existing, ...changes })
+  window.dispatchEvent(new CustomEvent('kc-sync-queue-change'))
+}
+
+export async function getSyncOpsForUser(userId: string): Promise<SyncOperation[]> {
+  const db = await getDB()
+  const all = await db.getAll('sync_queue')
+  return all.filter(op => op.user_id === userId)
+}
+
+export async function clearSyncOpsForUser(userId: string): Promise<void> {
+  const db = await getDB()
+  const all = await db.getAll('sync_queue')
+  await Promise.all(all.filter(op => op.user_id === userId).map(op => db.delete('sync_queue', op.id)))
+}
+
 export async function clearAllCachedData(): Promise<void> {
   const db = await getDB()
   const stores = [
-    'sessions', 'karts', 'tracks', 'lap_times', 'setups', 'events', 'race_weekends', 'sync_queue',
+    'sessions', 'karts', 'tracks', 'lap_times', 'setups', 'events', 'race_weekends',
   ] as const
   await Promise.all(
     stores.map(store => {

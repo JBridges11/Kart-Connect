@@ -11,6 +11,7 @@ import { SplashScreen } from '@/components/SplashScreen'
 import { LanguagePickerPage } from '@/pages/LanguagePicker'
 import { SubscriptionGate } from '@/components/SubscriptionGate'
 import { isNative } from '@/lib/native'
+import { scheduleReload, attemptReload } from '@/lib/updateReload'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { BottomTabBar } from '@/components/layout/BottomTabBar'
 import { supabase } from '@/lib/supabase'
@@ -108,6 +109,9 @@ function ProtectedLayout() {
   const { subscription, loading: subLoading } = useSubscription()
   const location = useLocation()
 
+  // Attempt deferred reload on each navigation (route change is a safe reload boundary).
+  useEffect(() => { attemptReload() }, [location.pathname])
+
   if (loading || subLoading || isClearing) {
     return (
       <div className="min-h-screen bg-bg-primary flex items-center justify-center">
@@ -132,6 +136,7 @@ function ProtectedLayout() {
       <Sidebar />
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <MfaPromptBanner />
+        <OfflineBanner />
         <Outlet />
       </div>
       <BottomTabBar />
@@ -225,6 +230,14 @@ function AppShell() {
 
   const [step, setStep] = useState<Step>(isLiveRoute ? 'app' : 'splash')
 
+  // Note a new service-worker version is ready; actual reload fires at a safe trigger point.
+  useEffect(() => {
+    const sw = navigator.serviceWorker
+    if (!sw) return
+    sw.addEventListener('controllerchange', scheduleReload)
+    return () => sw.removeEventListener('controllerchange', scheduleReload)
+  }, [])
+
   // Handle deep links on native (e.g. password-reset: com.kartconnect.app://reset-password?...)
   useEffect(() => {
     if (!isNative) return
@@ -255,7 +268,6 @@ export default function App() {
     <LanguageProvider>
       <AuthProvider>
         <TeamBrandingProvider>
-          <OfflineBanner />
           <AppShell />
         </TeamBrandingProvider>
       </AuthProvider>

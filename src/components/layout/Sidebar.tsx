@@ -14,10 +14,12 @@ import {
   CloudRain,
 } from 'lucide-react'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
+import { useSyncStatus } from '@/hooks/useSyncStatus'
 import { useSessions } from '@/hooks/useSessions'
 import { useSubscription } from '@/hooks/useSubscription'
 import { useTeamBranding } from '@/hooks/useTeamBranding'
 import { useLanguage } from '@/contexts/LanguageContext'
+import { useAuth } from '@/contexts/AuthContext'
 import { formatDate } from '@/lib/formatters'
 
 const LIVE_DAYS = 4
@@ -27,10 +29,13 @@ export function Sidebar() {
   const location  = useLocation()
   const { data: sessions, refetch } = useSessions()
   const { tier } = useSubscription()
+  const { user } = useAuth()
 
   const { t } = useLanguage()
   const { branding } = useTeamBranding()
   const isOnline = useOnlineStatus()
+  const { pendingCount, failedCount } = useSyncStatus(user?.id ?? null)
+  const syncTotal = pendingCount + failedCount
 
   // Dark-background logo for the sidebar; fall back to light logo if dark not uploaded
   const teamLogoUrl = (() => {
@@ -163,6 +168,16 @@ export function Sidebar() {
           ? <><Wifi size={11} /> Online</>
           : <><WifiOff size={11} /> Offline — showing cached data</>
         }
+        {syncTotal > 0 && (
+          <span className={[
+            'ml-auto flex items-center justify-center rounded-full text-[10px] font-bold min-w-[18px] h-[18px] px-1',
+            failedCount > 0
+              ? 'bg-red-500 text-white'
+              : 'bg-amber-400 text-black',
+          ].join(' ')}>
+            {syncTotal}
+          </span>
+        )}
       </div>
 
       {/* Nav */}

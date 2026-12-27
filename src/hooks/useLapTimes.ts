@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import type { LapTime } from '@/types'
 import { supabase } from '@/lib/supabase'
+import { getCachedBySession, cacheAll } from '@/lib/localDB'
 
 export function useLapTimes(sessionId: string | null) {
   const [data, setData] = useState<LapTime[]>([])
@@ -10,13 +11,25 @@ export function useLapTimes(sessionId: string | null) {
   const fetch = useCallback(async () => {
     if (!sessionId) return
     setLoading(true)
+
+    const cached = await getCachedBySession('lap_times', sessionId)
+    if (cached.length > 0) {
+      setData(cached as unknown as LapTime[])
+      setLoading(false)
+    }
+
     const { data: rows, error: err } = await supabase
       .from('lap_times')
       .select('*')
       .eq('session_id', sessionId)
       .order('lap_number')
-    if (err) setError(err.message)
-    else setData((rows ?? []) as LapTime[])
+
+    if (err || rows === null) {
+      if (cached.length === 0) setError(err?.message ?? null)
+    } else {
+      setData((rows ?? []) as LapTime[])
+      void cacheAll('lap_times', rows as unknown as Record<string, unknown>[])
+    }
     setLoading(false)
   }, [sessionId])
 
