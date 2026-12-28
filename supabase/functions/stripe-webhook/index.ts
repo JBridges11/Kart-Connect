@@ -87,6 +87,11 @@ function formatCurrency(amountPence: number | null | undefined, currency = 'gbp'
   return `${symbol}${(amountPence / 100).toFixed(2)}`
 }
 
+/** Returns the first subscription item with quantity > 0, falling back to the first item. */
+function activeItem(items: Stripe.SubscriptionItem[]): Stripe.SubscriptionItem | undefined {
+  return items.find(i => (i.quantity ?? 1) > 0) ?? items[0]
+}
+
 function getConfirmationTemplate(tier: string, interval: 'month' | 'year'): string {
   if (interval === 'year') {
     if (tier === 'team')     return subConfirmedTeamAnnualHtml
@@ -201,7 +206,7 @@ serve(async (req) => {
           const fullName   = (authUser.user_metadata?.full_name as string | undefined) ?? ''
           const firstName  = fullName.split(' ')[0].trim() || 'Racer'
           const planName   = PLAN_NAMES[tier] ?? 'Privateer'
-          const interval   = (stripeSub.items.data[0]?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
+          const interval   = (activeItem(stripeSub.items.data)?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
           const subject    = isTrialing
             ? `Your Kart Connect trial has started`
             : `Welcome to Kart Connect – ${planName}`
@@ -224,8 +229,8 @@ serve(async (req) => {
             .replaceAll('{{trial_end_date}}',   formatDate(stripeSub.trial_end))
             .replaceAll('{{trial_start_date}}', formatDate(stripeSub.trial_start))
             .replaceAll('{{first_payment_amount}}',
-              formatCurrency(stripeSub.items.data[0]?.price?.unit_amount,
-                             stripeSub.items.data[0]?.price?.currency ?? 'gbp'))
+              formatCurrency(activeItem(stripeSub.items.data)?.price?.unit_amount,
+                             activeItem(stripeSub.items.data)?.price?.currency ?? 'gbp'))
             .replaceAll('{{billing_interval}}', interval === 'year' ? 'Annually' : 'Monthly')
 
           console.log('[checkout] Sending welcome email to:', email, '| trialing:', isTrialing, '| tier:', tier, '| interval:', interval)
@@ -257,7 +262,7 @@ serve(async (req) => {
         const fullName  = (authUser.user_metadata?.full_name as string | undefined) ?? ''
         const firstName = fullName.split(' ')[0].trim() || 'Racer'
         const planName  = PLAN_NAMES[tier] ?? 'Privateer'
-        const interval  = (sub.items.data[0]?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
+        const interval  = (activeItem(sub.items.data)?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
         const appUrl    = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
 
         // Fetch fresh subscription — webhook payload current_period_end can be 0
@@ -288,7 +293,7 @@ serve(async (req) => {
         }
 
         // next billing date = when Stripe will charge again = end of current period
-        const subItem           = freshSub.items.data[0]
+        const subItem           = activeItem(freshSub.items.data)
         const itemPeriodEnd     = subItem?.current_period_end
         const itemPeriodStart   = subItem?.current_period_start
         console.log('[subscription.created] item current_period_end:', itemPeriodEnd, '| formatted:', formatDate(itemPeriodEnd))
@@ -326,12 +331,12 @@ serve(async (req) => {
     case 'customer.subscription.updated': {
       const sub    = event.data.object as Stripe.Subscription
       const userId = sub.metadata?.supabase_user_id
-      const updatedPeriodEnd = (sub as any).items?.data?.[0]?.current_period_end ?? sub.current_period_end
+      const updatedPeriodEnd = activeItem((sub as any).items?.data ?? [])?.current_period_end ?? sub.current_period_end
 
       // Derive the new tier from the price ID on the subscription item.
       // Subscription metadata.tier is not updated when a customer changes plan,
       // so the price ID is the only reliable signal for which tier is now active.
-      const priceId = sub.items?.data?.[0]?.price?.id ?? null
+      const priceId = activeItem(sub.items?.data ?? [])?.price?.id ?? null
       const PRICE_TIER: Record<string, string> = {}
       ;([
         ['STRIPE_PRICE_ID_PRIVATEER',         'privateer'],
@@ -475,16 +480,16 @@ serve(async (req) => {
             const appUrl          = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
             const paidTier        = sub.metadata?.tier ?? 'privateer'
             const paidPlanName    = PLAN_NAMES[paidTier] ?? 'Privateer'
-            const paidInterval    = (sub.items.data[0]?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
+            const paidInterval    = (activeItem(sub.items.data)?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
             const billingInterval = paidInterval === 'year' ? 'annually' : 'monthly'
-            const subItem         = sub.items.data[0]
+            const subItem         = activeItem(sub.items.data)
             const nextRenewalDate = formatDate((subItem as any)?.current_period_end ?? null)
 
             const activatedAtTs       = Math.floor(Date.now() / 1000)
             const fourteenDayDeadline = formatDate(activatedAtTs + 14 * 24 * 60 * 60)
             const startDate           = formatDate(sub.trial_end ?? activatedAtTs)
 
-            const subPrice   = sub.items.data[0]?.price
+            const subPrice   = activeItem(sub.items.data)?.price
             const unitAmount = subPrice?.unit_amount ?? 0
             const currency   = subPrice?.currency ?? 'gbp'
             const amount     = formatCurrency(unitAmount, currency)
@@ -528,7 +533,7 @@ serve(async (req) => {
           const fullName  = (authUser.user_metadata?.full_name as string | undefined) ?? ''
           const firstName = fullName.split(' ')[0].trim() || 'Racer'
           const appUrl    = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
-          const interval  = (sub.items.data[0]?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
+          const interval  = (activeItem(sub.items.data)?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
 
           const TIER_RANK: Record<string, number> = { privateer: 1, team: 2, pro_team: 3 }
           const isUpgrade = (TIER_RANK[newTier] ?? 0) > (TIER_RANK[oldTier] ?? 0)
@@ -545,7 +550,7 @@ serve(async (req) => {
           const oldPlanName = PLAN_NAMES[oldTier] ?? oldTier
           const newPlanName = PLAN_NAMES[newTier] ?? newTier
           const changeDate  = formatDate(Math.floor(Date.now() / 1000))
-          const subItem     = sub.items.data[0]
+          const subItem     = activeItem(sub.items.data)
           const nextBillingDate = formatDate((subItem as any)?.current_period_end ?? null)
           const planKey     = `${oldTier}→${newTier}` as const
 
@@ -692,7 +697,7 @@ serve(async (req) => {
             const planName   = PLAN_NAMES[tier] ?? 'Privateer'
             const appUrl     = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
             const cancelDate = formatDate((sub as any).canceled_at ?? null)
-            const subItem    = (sub as any).items?.data?.[0]
+            const subItem    = activeItem((sub as any).items?.data ?? [])
             const accessUntil = formatDate(subItem?.current_period_end ?? null)
             let html = subscriptionCancelledHtml
             html = html
@@ -736,10 +741,10 @@ serve(async (req) => {
         const appUrl          = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
         const trialTier       = sub.metadata?.tier ?? 'privateer'
         const trialPlanName   = PLAN_NAMES[trialTier] ?? 'Privateer'
-        const trialInterval   = (sub.items.data[0]?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
+        const trialInterval   = (activeItem(sub.items.data)?.price?.recurring?.interval ?? 'month') as 'month' | 'year'
         const billingInterval = trialInterval === 'year' ? 'annually' : 'monthly'
 
-        const price              = sub.items.data[0]?.price
+        const price              = activeItem(sub.items.data)?.price
         const firstPaymentAmount = price ? formatCurrency(price.unit_amount, price.currency) : ''
         const trialEndDate       = formatDate(sub.trial_end)
 
@@ -906,7 +911,7 @@ serve(async (req) => {
         const appUrl    = Deno.env.get('APP_URL') ?? 'https://kart-connect.com'
         const amountPaid  = formatCurrency(invoice.amount_paid, invoice.currency)
         const paymentDate = formatDate(invoice.status_transitions?.paid_at ?? null)
-        const subItem     = renewedSub.items.data[0]
+        const subItem     = activeItem(renewedSub.items.data)
         const nextBillingDate = formatDate(subItem?.current_period_end)
 
         // Card details and invoice number
