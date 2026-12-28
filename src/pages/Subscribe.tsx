@@ -53,7 +53,6 @@ const TIERS: {
       'Shared baseline library',
       'Team manager view',
       'QR code live setup mode',
-      'Data Logger (AiM, Unipro, Alfano, GoPro)',
       'All Privateer features',
     ],
   },
@@ -71,6 +70,7 @@ const TIERS: {
       'Priority support',
       'White-label setup sheets with team branding & logo',
       'Advanced analytics across whole team roster',
+      'Data Logger import (coming soon)',
       'GoPro side-by-side video telemetry (coming soon)',
       'All Team features',
     ],
@@ -245,7 +245,7 @@ export function SubscribePage() {
   }
 
   return (
-    <div className="h-screen bg-bg-primary flex flex-col items-center justify-center p-4 overflow-hidden">
+    <div className="min-h-screen bg-bg-primary flex flex-col items-center justify-center py-8 px-4">
       <div className="w-full max-w-5xl flex flex-col gap-3">
 
         {/* Header */}
@@ -258,13 +258,13 @@ export function SubscribePage() {
             {hasTrialed ? 'Subscribe to get back on track. Cancel any time.' : '30-day free trial on Privateer. Cancel any time.'}
           </p>
 
-          {/* Billing toggle */}
-          <div className="flex items-center gap-1 bg-bg-elevated border border-border-color rounded-full p-1">
+          {/* Billing toggle — flex-wrap keeps it on one line on most phones, wraps gracefully if needed */}
+          <div className="flex items-center gap-1 bg-bg-elevated border border-border-color rounded-full p-1 flex-wrap justify-center">
             <button
               type="button"
               onClick={() => setInterval('month')}
               className={[
-                'px-4 py-1.5 rounded-full text-xs font-heading font-bold uppercase tracking-wider transition-all cursor-pointer',
+                'px-3 py-1.5 rounded-full text-xs font-heading font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap',
                 interval === 'month'
                   ? 'bg-accent-primary text-bg-primary'
                   : 'text-text-muted hover:text-text-primary',
@@ -276,7 +276,7 @@ export function SubscribePage() {
               type="button"
               onClick={() => setInterval('year')}
               className={[
-                'flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-heading font-bold uppercase tracking-wider transition-all cursor-pointer',
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-heading font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap',
                 interval === 'year'
                   ? 'bg-accent-primary text-bg-primary'
                   : 'text-text-muted hover:text-text-primary',
@@ -284,7 +284,7 @@ export function SubscribePage() {
             >
               Annual
               <span className={[
-                'text-[10px] font-bold px-1.5 py-0.5 rounded-full',
+                'text-[9px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap',
                 interval === 'year' ? 'bg-bg-primary/20 text-bg-primary' : 'bg-green-500/20 text-green-400',
               ].join(' ')}>
                 Save up to 67%
@@ -300,28 +300,30 @@ export function SubscribePage() {
           </div>
         )}
 
-        {/* Tier cards */}
-        <div className="grid grid-cols-3 gap-3">
+        {/* Tier cards — single column on mobile, three columns on md+ */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
           {TIERS.map(tier => {
             const willGetTrial = tier.id === 'privateer' && !hasTrialed
+            const hasBadge = tier.highlight || willGetTrial
             const price = interval === 'month' ? tier.monthlyPrice : tier.annualPrice
             return (
             <div
               key={tier.id}
               className={[
-                'relative flex flex-col rounded-card border p-4 gap-2',
+                'relative flex flex-col rounded-card border gap-2',
+                hasBadge ? 'pt-7 pb-4 px-4' : 'p-4',
                 tier.highlight
                   ? 'bg-bg-elevated border-accent-primary ring-1 ring-accent-primary'
                   : 'bg-bg-card border-border-color',
               ].join(' ')}
             >
               {tier.highlight && (
-                <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-accent-primary text-bg-primary text-xs font-heading font-bold uppercase tracking-wider px-3 py-1 rounded-full">
+                <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-accent-primary text-bg-primary text-xs font-heading font-bold uppercase tracking-wider px-3 py-1 rounded-full whitespace-nowrap">
                   Most Popular
                 </div>
               )}
-              {tier.id === 'privateer' && !hasTrialed && (
-                <div className="absolute -top-3 right-4 bg-green-500 text-white text-xs font-heading font-bold uppercase tracking-wider px-3 py-1 rounded-full">
+              {willGetTrial && (
+                <div className="absolute -top-3 right-4 bg-green-500 text-white text-xs font-heading font-bold uppercase tracking-wider px-3 py-1 rounded-full whitespace-nowrap">
                   Free Trial
                 </div>
               )}
@@ -333,17 +335,17 @@ export function SubscribePage() {
 
               <div>
                 {interval === 'month' ? (
-                  <div className="flex items-end gap-1">
-                    <span className="font-heading text-2xl font-bold text-text-primary">{tier.monthlyPrice}</span>
-                    <span className="text-text-muted mb-0.5 text-xs">/month</span>
+                  <div className="flex items-end gap-1 flex-wrap">
+                    <span className="font-heading text-2xl font-bold text-text-primary whitespace-nowrap">{tier.monthlyPrice}</span>
+                    <span className="text-text-muted mb-0.5 text-xs whitespace-nowrap">/month</span>
                   </div>
                 ) : (
                   <div>
-                    <div className="flex items-end gap-1">
-                      <span className="font-heading text-2xl font-bold text-text-primary">{tier.annualPrice}</span>
-                      <span className="text-text-muted mb-0.5 text-xs">/year</span>
+                    <div className="flex items-end gap-1 flex-wrap">
+                      <span className="font-heading text-2xl font-bold text-text-primary whitespace-nowrap">{tier.annualPrice}</span>
+                      <span className="text-text-muted mb-0.5 text-xs whitespace-nowrap">/year</span>
                     </div>
-                    <p className="text-text-muted text-xs mt-0.5">{tier.annualMonthly}/month · <span className="text-green-400 font-semibold">{tier.savingsLabel}</span></p>
+                    <p className="text-text-muted text-xs mt-0.5 whitespace-nowrap">{tier.annualMonthly}/month · <span className="text-green-400 font-semibold">{tier.savingsLabel}</span></p>
                   </div>
                 )}
               </div>
