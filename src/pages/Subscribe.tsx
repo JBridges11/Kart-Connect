@@ -71,7 +71,7 @@ const TIERS: {
       'Priority support',
       'White-label setup sheets with team branding & logo',
       'Advanced analytics across whole team roster',
-      'GoPro & DJI video comparison',
+      'GoPro & DJI video comparison (coming soon)',
       'All Team features',
     ],
   },

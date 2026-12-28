@@ -8,6 +8,7 @@ type FeatureConfig = {
   description: string
   bullets: string[]
   tier: string
+  comingSoon?: boolean
 }
 
 const FEATURES: Record<string, FeatureConfig> = {
@@ -25,7 +26,7 @@ const FEATURES: Record<string, FeatureConfig> = {
   },
   'video-comparison': {
     icon: <Film size={32} />,
-    name: 'Video Comparison',
+    name: 'GoPro & DJI Video Comparison',
     description: 'Side-by-side video playback with live telemetry overlay.',
     bullets: [
       'Upload GoPro or DJI footage',
@@ -34,6 +35,7 @@ const FEATURES: Record<string, FeatureConfig> = {
       'Compare driver styles visually',
     ],
     tier: 'Pro Team',
+    comingSoon: true,
   },
   'qr-mode': {
     icon: <QrCode size={32} />,
@@ -82,10 +84,15 @@ export function FeatureTeaserPage() {
         </div>
 
         <div>
-          <span className="inline-block text-xs font-heading font-bold uppercase tracking-wider text-accent-primary bg-accent-primary/10 px-3 py-1 rounded-full mb-3">
+          {feature.comingSoon && (
+            <span className="inline-block text-xs font-heading font-bold uppercase tracking-wider text-amber-400 bg-amber-400/10 px-3 py-1 rounded-full mb-2">
+              Coming Soon
+            </span>
+          )}
+          <span className={['inline-block text-xs font-heading font-bold uppercase tracking-wider text-accent-primary bg-accent-primary/10 px-3 py-1 rounded-full', feature.comingSoon ? '' : 'mb-3'].join(' ')}>
             Available on {feature.tier}
           </span>
-          <h1 className="font-heading text-2xl font-bold text-text-primary">{feature.name}</h1>
+          <h1 className="font-heading text-2xl font-bold text-text-primary mt-3">{feature.name}</h1>
           <p className="text-text-muted text-sm mt-2">{feature.description}</p>
         </div>
 
