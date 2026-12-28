@@ -38,7 +38,7 @@ Follow @kart_connect and keep an eye on kart-connect.com 👀
 
 **C**
 New year, new way to go racing. 🏎️
-Kart Connect goes live in 10 days. Tag your mechanic, your team manager and anyone who's ever lost a setup on a scrap of paper 👇
+Kart Connect goes live in 10 days. No more setups on scraps of paper, no more guessing what changed. Just every run, every change and every result in one place 📲
 Stop guessing. Start winning.
 kart-connect.com
 #karting #kartracing #kartconnect #motorsport #launchcountdown
