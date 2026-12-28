@@ -48,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // onAuthStateChange fires INITIAL_SESSION synchronously from storage, with
     // no network call, so it is safe on all platforms.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, s) => {
+      console.log('[AuthContext] event:', event, '| session:', !!s, '| userId:', s?.user?.id ?? 'none')
       const incomingId = s?.user?.id ?? null
 
       if (event === 'INITIAL_SESSION') {
@@ -75,7 +76,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (incomingId) void flushQueueForUser(incomingId)
       } else if (event === 'SIGNED_OUT') {
         // Covers explicit signOut(), token expiry, and sign-out in another tab.
-        await clearUserData()
+        // Guard: only clear user data if we were actually signed in. Supabase can
+        // fire SIGNED_OUT before INITIAL_SESSION on iOS when a background refresh
+        // attempt fails; if lastUserIdRef is still null we haven't confirmed a real
+        // session yet and should not wipe anything.
+        if (lastUserIdRef.current) {
+          await clearUserData()
+        }
       }
 
       if (incomingId) localStorage.setItem(LAST_USER_KEY, incomingId)
@@ -107,8 +114,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // can't fire before the access token expires (~15 min idle sign-out). When the
     // user brings the app back to the foreground, trigger a session validation
     // immediately so Supabase can refresh the token before any API calls fail.
+    //
+    // Guard: iOS Safari also fires 'visibilitychange' → 'visible' on initial page
+    // load (before the page has ever been hidden). Without the wasHidden guard that
+    // would call getSession() on every refresh, triggering a network token-refresh
+    // that can fail on cold start and cause Supabase to fire SIGNED_OUT.
+    let wasHidden = false
     function handleVisibilityChange() {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'hidden') {
+        wasHidden = true
+      } else if (document.visibilityState === 'visible' && wasHidden) {
+        wasHidden = false
         void supabase.auth.getSession()
       }
     }
