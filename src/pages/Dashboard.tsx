@@ -435,17 +435,15 @@ export function DashboardPage() {
         )}
       </Card>
 
-      {/* Data Logger promo */}
-      <div
-        onClick={() => navigate('/data-comparison')}
-        className="cursor-pointer rounded-card border border-accent-primary/20 bg-gradient-to-br from-accent-primary/10 via-bg-card to-bg-elevated overflow-hidden mb-4 hover:border-accent-primary/50 transition-colors group"
-      >
+      {/* Data Logger promo — video comparison coming soon */}
+      <div className="rounded-card border border-border-color bg-gradient-to-br from-accent-primary/5 via-bg-card to-bg-elevated overflow-hidden mb-4 opacity-80">
         <div className="px-5 py-4 flex flex-col md:flex-row md:items-center gap-4">
           {/* Text side */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-1">
               <span className="text-[10px] font-heading font-bold uppercase tracking-widest text-accent-primary">Data Logger</span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-accent-primary/20 text-accent-primary uppercase tracking-wide">New</span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-accent-primary/20 text-accent-primary uppercase tracking-wide">Coming Soon</span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 uppercase tracking-wide">Pro Team</span>
             </div>
             <h3 className="font-heading font-bold text-text-primary text-base leading-snug mb-1">
               Video comparison with live telemetry overlay
@@ -464,9 +462,8 @@ export function DashboardPage() {
           </div>
           {/* CTA side */}
           <div className="flex-shrink-0 flex items-center gap-2 md:flex-col md:items-end">
-            <div className="flex items-center gap-1.5 px-4 py-2 rounded-card bg-accent-primary text-bg-base text-xs font-bold font-heading group-hover:opacity-90 transition-opacity">
-              Open Data Logger
-              <ArrowRight size={12} />
+            <div className="flex items-center gap-1.5 px-4 py-2 rounded-card bg-bg-elevated border border-border-color text-text-muted text-xs font-bold font-heading cursor-not-allowed select-none">
+              Coming soon
             </div>
           </div>
         </div>

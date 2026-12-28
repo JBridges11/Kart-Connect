@@ -63,9 +63,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, s) => {
       const incomingId = s?.user?.id ?? null
 
-      // Safety net: if a different user signs in mid-session (without an explicit sign-out),
-      // block rendering via isClearing while we wipe the previous user's cached data.
-      if (incomingId && lastUserIdRef.current && incomingId !== lastUserIdRef.current) {
+      // Safety net: wipe previous user's cached data before mounting the new user's views.
+      // Uses lastUserIdRef for mid-session switches, and falls back to localStorage for
+      // the session-expiry case where the ref was reset to null before B signed in.
+      const storedPrevId = localStorage.getItem(LAST_USER_KEY)
+      const previousId = lastUserIdRef.current ?? storedPrevId
+      if (incomingId && previousId && incomingId !== previousId) {
         setIsClearing(true)
         await clearUserData()
         setIsClearing(false)

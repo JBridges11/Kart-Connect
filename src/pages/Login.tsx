@@ -4,6 +4,9 @@ import { supabase } from '@/lib/supabase'
 import { Button, Input } from '@/components/ui'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { isNative } from '@/lib/native'
+import { useAuth } from '@/contexts/AuthContext'
+import { clearUserData } from '@/lib/clearUserData'
+import { clearQueueForUser } from '@/lib/syncService'
 
 const TURNSTILE_SITE_KEY = '0x4AAAAAAF-rrmKqmWDR2Rwq'
 
@@ -17,6 +20,18 @@ export function LoginPage({ defaultMode = 'signin' }: Props) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { language } = useLanguage()
+  const { user } = useAuth()
+
+  const [signOutLoading, setSignOutLoading] = useState(false)
+
+  async function handleSignOutAndStay() {
+    setSignOutLoading(true)
+    if (user?.id) await clearQueueForUser(user.id)
+    await clearUserData()
+    await supabase.auth.signOut()
+    // user becomes null via onAuthStateChange — form renders automatically
+    setSignOutLoading(false)
+  }
 
   const [mode, setMode] = useState<Mode>(
     // Native: always sign-in only — accounts must be created via the website
@@ -198,6 +213,36 @@ export function LoginPage({ defaultMode = 'signin' }: Props) {
     setEmail('')
     setPassword('')
     setForgotSent(false)
+  }
+
+  // Guard: already signed in — don't allow registering a second account silently.
+  if (user) {
+    return (
+      <div className="w-full max-w-sm">
+        <div className="flex justify-center mb-8">
+          <img src="/logo-pdf.png" alt="Kart Connect" className="w-48 object-contain" />
+        </div>
+        <div className="bg-bg-card border border-border-color rounded-card p-6 space-y-4 text-center">
+          <p className="font-heading text-xs uppercase tracking-wider text-text-muted font-bold">
+            Already Signed In
+          </p>
+          <p className="text-sm text-text-primary">
+            You're signed in as <strong>{user.email}</strong>.
+          </p>
+          <Button className="w-full" onClick={() => navigate('/')}>
+            Go to app
+          </Button>
+          <button
+            type="button"
+            disabled={signOutLoading}
+            onClick={() => void handleSignOutAndStay()}
+            className="w-full text-center text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {signOutLoading ? 'Signing out…' : 'Sign out to use a different account'}
+          </button>
+        </div>
+      </div>
+    )
   }
 
   if (mfaStep) {
