@@ -683,16 +683,16 @@ export function SessionDetailPage() {
       action={
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-            <ArrowLeft size={14} /> Back
+            <ArrowLeft size={14} /><span className="hidden sm:inline"> Back</span>
           </Button>
           <Button variant="secondary" size="sm" onClick={() => setAdvisorOpen(true)}>
-            <Sparkles size={14} /> Setup Advisor
+            <Sparkles size={14} /><span className="hidden sm:inline"> Advisor</span>
           </Button>
           <Button variant="secondary" size="sm" onClick={() => setEngineMonOpen(true)} loading={scanning}>
-            <Camera size={14} /> Scan Dashboard
+            <Camera size={14} /><span className="hidden sm:inline"> Scan</span>
           </Button>
           <Button variant="secondary" size="sm" onClick={() => void openPDFPreview()} loading={exporting}>
-            <FileDown size={14} /> Preview PDF
+            <FileDown size={14} /><span className="hidden sm:inline"> PDF</span>
           </Button>
         </div>
       }

@@ -157,7 +157,7 @@ export function RadarMap({ lat, lng }: Props) {
       ref={wrapperRef}
       className={isFullscreen
         ? 'fixed inset-0 z-[9999] bg-[#12121A] flex flex-col p-3 gap-3'
-        : ''}
+        : 'relative z-0 isolate'}
     >
       {/* Map container — taller in fullscreen */}
       <div className="relative flex-1 min-h-0">

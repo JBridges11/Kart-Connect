@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Plus, ArrowRight, MapPin, Search, X, Check, Trash2, Flag, Radio, ArrowLeftRight } from 'lucide-react'
+import { Plus, ArrowRight, MapPin, Search, X, Check, Trash2, Flag, Radio, ArrowLeftRight, Lock } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useTeamBranding } from '@/hooks/useTeamBranding'
 import { PageWrapper } from '@/components/layout/PageWrapper'
@@ -25,7 +25,7 @@ export function DashboardPage() {
   const [searchParams] = useSearchParams()
   const { user } = useAuth()
   const { branding } = useTeamBranding()
-  const { subscription } = useSubscription()
+  const { subscription, tier } = useSubscription()
   const displayName = branding.team_name?.trim()
     || (user?.user_metadata?.full_name as string | undefined)?.trim()
     || user?.email?.split('@')[0]
@@ -203,8 +203,8 @@ export function DashboardPage() {
           )}
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          <Button variant="secondary" size="sm" onClick={() => navigate('/race-weekend/new')}>
-            <Flag size={14} /> Race Weekend
+          <Button variant="secondary" size="sm" onClick={() => navigate(tier === 'privateer' ? '/feature-teaser?feature=qr-mode' : '/race-weekend/new')}>
+            {tier === 'privateer' ? <Lock size={14} /> : <Flag size={14} />} Race Weekend
           </Button>
           <Button onClick={() => navigate('/sessions/new')} size="sm">
             <Plus size={14} /> New Session
@@ -242,8 +242,8 @@ export function DashboardPage() {
                   <Button variant="secondary" size="sm" onClick={() => setRwSelecting(true)}>
                     <Check size={14} /> Select
                   </Button>
-                  <Button variant="secondary" size="sm" onClick={() => navigate('/race-weekend/new')}>
-                    <Plus size={14} /> New
+                  <Button variant="secondary" size="sm" onClick={() => navigate(tier === 'privateer' ? '/feature-teaser?feature=qr-mode' : '/race-weekend/new')}>
+                    {tier === 'privateer' ? <Lock size={14} /> : <Plus size={14} />} New
                   </Button>
                 </>
               )}
