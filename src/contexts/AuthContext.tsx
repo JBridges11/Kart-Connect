@@ -40,52 +40,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastUserIdRef = useRef<string | null>(null)
 
   useEffect(() => {
-    // Initial session check — runs while loading=true so the spinner is already showing.
-    // We clear stale data HERE (before setLoading(false)) so components never mount
-    // with a previous user's localStorage/IndexedDB data.
-    void (async () => {
-      const { data } = await supabase.auth.getSession()
-      const currentId = data.session?.user?.id ?? null
-      const storedId = localStorage.getItem(LAST_USER_KEY)
-
-      if (currentId && currentId !== storedId) {
-        await clearUserData()
-      }
-
-      if (currentId) localStorage.setItem(LAST_USER_KEY, currentId)
-
-      lastUserIdRef.current = currentId
-      setSession(data.session)
-      setUser(data.session?.user ?? null)
-      setLoading(false)
-    })()
-
+    // Rely solely on onAuthStateChange for session initialisation.
+    // Previously we also called getSession() in a parallel IIFE, but on iOS
+    // Safari that triggers a token-refresh network call: if the refresh fails
+    // (background throttling, network hiccup) Supabase fires SIGNED_OUT and
+    // wipes the stored token — signing the user out on every reload.
+    // onAuthStateChange fires INITIAL_SESSION synchronously from storage, with
+    // no network call, so it is safe on all platforms.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, s) => {
       const incomingId = s?.user?.id ?? null
 
-      // Safety net: wipe previous user's cached data before mounting the new user's views.
-      // Uses lastUserIdRef for mid-session switches, and falls back to localStorage for
-      // the session-expiry case where the ref was reset to null before B signed in.
-      const storedPrevId = localStorage.getItem(LAST_USER_KEY)
-      const previousId = lastUserIdRef.current ?? storedPrevId
-      if (incomingId && previousId && incomingId !== previousId) {
-        setIsClearing(true)
-        await clearUserData()
-        setIsClearing(false)
-      }
-
-      // On explicit sign-out, clear cached data (belt-and-suspenders alongside
-      // the explicit call in signOut() — also covers token expiry and other tabs).
-      if (event === 'SIGNED_OUT') {
+      if (event === 'INITIAL_SESSION') {
+        // Page load / refresh. lastUserIdRef is still null here; use
+        // localStorage for account-switch detection instead.
+        const storedId = localStorage.getItem(LAST_USER_KEY)
+        if (incomingId && storedId && incomingId !== storedId) {
+          setIsClearing(true)
+          await clearUserData()
+          setIsClearing(false)
+        }
+        // Flush any offline ops queued from the previous session.
+        if (incomingId) void flushQueueForUser(incomingId)
+      } else if (event === 'SIGNED_IN') {
+        // Mid-session sign-in (login form, OAuth, MFA). Use the ref first
+        // (populated by INITIAL_SESSION), fall back to localStorage for the
+        // session-expiry case where the ref was reset to null before B signed in.
+        const storedPrevId = localStorage.getItem(LAST_USER_KEY)
+        const previousId = lastUserIdRef.current ?? storedPrevId
+        if (incomingId && previousId && incomingId !== previousId) {
+          setIsClearing(true)
+          await clearUserData()
+          setIsClearing(false)
+        }
+        if (incomingId) void flushQueueForUser(incomingId)
+      } else if (event === 'SIGNED_OUT') {
+        // Covers explicit signOut(), token expiry, and sign-out in another tab.
         await clearUserData()
       }
 
       if (incomingId) localStorage.setItem(LAST_USER_KEY, incomingId)
       lastUserIdRef.current = incomingId
-
-      if (event === 'SIGNED_IN' && incomingId) {
-        void flushQueueForUser(incomingId)
-      }
 
       if (event === 'USER_UPDATED') {
         // USER_UPDATED fires for any user attribute change (email, password, metadata).
@@ -100,9 +94,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(s)
         setUser(s?.user ?? null)
       }
+
+      // INITIAL_SESSION is always the very first event — end the loading state here.
+      if (event === 'INITIAL_SESSION') setLoading(false)
     })
 
     return () => subscription.unsubscribe()
+  }, [])
+
+  useEffect(() => {
+    // On iOS Safari, JS timers are frozen in background tabs, so autoRefreshToken
+    // can't fire before the access token expires (~15 min idle sign-out). When the
+    // user brings the app back to the foreground, trigger a session validation
+    // immediately so Supabase can refresh the token before any API calls fail.
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        void supabase.auth.getSession()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
   }, [])
 
   async function refreshUser() {

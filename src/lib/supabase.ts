@@ -16,4 +16,10 @@ const storage = Capacitor.isNativePlatform()
     }
   : undefined
 
-export const supabase = createClient(url, key, storage ? { auth: { storage } } : undefined)
+export const supabase = createClient(url, key, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    ...(storage ? { storage } : {}),
+  },
+})
