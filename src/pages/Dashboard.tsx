@@ -203,7 +203,7 @@ export function DashboardPage() {
           )}
         </div>
         <div className="flex items-center gap-2 flex-shrink-0 pt-1">
-          <Button variant="secondary" size="sm" onClick={() => navigate('/race-weekend/new')}>
+          <Button variant="secondary" size="sm" className="hidden md:flex" onClick={() => navigate('/race-weekend/new')}>
             <Flag size={14} /> Race Weekend
           </Button>
           <Button onClick={() => navigate('/sessions/new')} size="sm">

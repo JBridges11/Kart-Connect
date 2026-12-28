@@ -37,6 +37,7 @@ import { DataComparisonPage }       from '@/pages/DataComparison'
 import { WeatherPage }              from '@/pages/Weather'
 import { TermsPage }                from '@/pages/Terms'
 import { PrivacyPage }              from '@/pages/Privacy'
+import { FeatureTeaserPage }        from '@/pages/FeatureTeaser'
 
 function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -211,6 +212,7 @@ const router = createBrowserRouter([
           { path: 'race-weekend/new',       element: <CreateRaceWeekendPage /> },
           { path: 'race-weekend/:id',       element: <RaceWeekendDetailPage /> },
           { path: 'data-comparison',        element: <DataComparisonPage /> },
+          { path: 'feature-teaser',         element: <FeatureTeaserPage /> },
           { path: 'weather',               element: <WeatherPage /> },
         ],
       },

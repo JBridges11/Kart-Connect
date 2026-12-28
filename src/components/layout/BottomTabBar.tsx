@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, MapPin, Wrench, CloudRain, Settings, Radio } from 'lucide-react'
+import { LayoutDashboard, MapPin, Wrench, CloudRain, Settings, Radio, BarChart2, Lock } from 'lucide-react'
 import { useSubscription } from '@/hooks/useSubscription'
 import { useTeamBranding } from '@/hooks/useTeamBranding'
 import { useLanguage } from '@/contexts/LanguageContext'
@@ -10,6 +10,7 @@ const LIVE_DAYS = 4
 
 export function BottomTabBar() {
   const { tier } = useSubscription()
+  const canUseDataLogger = tier === 'team' || tier === 'pro_team'
   const { branding } = useTeamBranding()
   const { t } = useLanguage()
   const navigate = useNavigate()
@@ -32,11 +33,18 @@ export function BottomTabBar() {
   })()
 
   const navItems = [
-    { to: '/',             icon: LayoutDashboard, label: t('nav.home'),        exact: true },
-    { to: '/tracks',       icon: MapPin,          label: t('nav.tracks'),      exact: false },
-    { to: '/garage',       icon: Wrench,          label: garageLabel,          exact: false },
-    { to: '/weather',      icon: CloudRain,       label: 'Weather',            exact: false },
-    { to: '/settings',     icon: Settings,        label: t('nav.settings'),    exact: false },
+    { to: '/',             icon: LayoutDashboard, label: t('nav.home'),        exact: true,  locked: false },
+    { to: '/tracks',       icon: MapPin,          label: t('nav.tracks'),      exact: false, locked: false },
+    { to: '/garage',       icon: Wrench,          label: garageLabel,          exact: false, locked: false },
+    {
+      to: canUseDataLogger ? '/data-comparison' : '/feature-teaser?feature=data-logger',
+      icon: BarChart2,
+      label: 'Data',
+      exact: false,
+      locked: !canUseDataLogger,
+    },
+    { to: '/weather',      icon: CloudRain,       label: 'Weather',            exact: false, locked: false },
+    { to: '/settings',     icon: Settings,        label: t('nav.settings'),    exact: false, locked: false },
   ]
 
   return (
@@ -58,20 +66,26 @@ export function BottomTabBar() {
         </button>
       )}
       <nav className="bg-[#1C1C28] border-t border-[#2A2A3A] flex safe-area-bottom safe-area-left safe-area-right">
-      {navItems.map(({ to, icon: Icon, label, exact }) => (
+      {navItems.map(({ to, icon: Icon, label, exact, locked }) => (
         <NavLink
-          key={to}
+          key={`${to}-${label}`}
           to={to}
           end={exact}
           className={({ isActive }) =>
             [
               'flex-1 flex flex-col items-center justify-center py-2 gap-0.5 text-[10px] transition-colors',
-              isActive ? '' : 'text-[#6B7A99]',
+              locked ? 'opacity-50' : '',
+              isActive && !locked ? '' : 'text-[#6B7A99]',
             ].join(' ')
           }
-          style={({ isActive }) => isActive ? { color: accent } : {}}
+          style={({ isActive }) => isActive && !locked ? { color: accent } : {}}
         >
-          <Icon size={20} />
+          <div className="relative">
+            <Icon size={20} />
+            {locked && (
+              <Lock size={8} className="absolute -top-0.5 -right-1.5 text-[#6B7A99]" />
+            )}
+          </div>
           <span>{label}</span>
         </NavLink>
       ))}

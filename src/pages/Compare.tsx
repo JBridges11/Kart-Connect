@@ -256,7 +256,7 @@ export function ComparePage() {
         {idA && idB && (
           <Card>
             {/* Header row */}
-            <div className="grid grid-cols-[200px_1fr_1fr] gap-2 pb-3 mb-3 border-b border-border-color">
+            <div className="grid grid-cols-[100px_1fr_1fr] md:grid-cols-[200px_1fr_1fr] gap-2 pb-3 mb-3 border-b border-border-color">
               <div />
               <div>
                 <p className="font-heading text-xs uppercase tracking-wider text-text-muted">Session A</p>
@@ -312,7 +312,7 @@ export function ComparePage() {
                             differs ? 'bg-accent-secondary/5' : '',
                           ].join(' ')}
                         >
-                          <td className="py-2 pr-4 text-text-muted font-heading uppercase tracking-wider w-48 whitespace-nowrap">
+                          <td className="py-2 pr-4 text-text-muted font-heading uppercase tracking-wider w-24 md:w-48 whitespace-nowrap">
                             {label}
                           </td>
                           <td className={['py-2 pr-4 font-mono', differs ? 'text-accent-primary' : 'text-text-primary'].join(' ')}>

@@ -12,6 +12,8 @@ import {
   Wifi,
   Activity,
   CloudRain,
+  Film,
+  Lock,
 } from 'lucide-react'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { useSyncStatus } from '@/hooks/useSyncStatus'
@@ -54,13 +56,26 @@ export function Sidebar() {
   const canUseDataLogger = tier === 'team' || tier === 'pro_team'
 
   const navItems = [
-    { to: '/',                  icon: LayoutDashboard, label: t('nav.home'),        exact: true },
-    { to: '/tracks',            icon: MapPin,          label: t('nav.tracks'),      exact: false },
-    { to: '/garage',            icon: Wrench,          label: garageLabel,          exact: false },
-    { to: '/analytics',         icon: BarChart2,       label: analyticsLabel,       exact: false },
-    ...(canUseDataLogger ? [{ to: '/data-comparison', icon: Activity, label: 'Data Logger', exact: false }] : []),
-    { to: '/weather',           icon: CloudRain,       label: 'Weather',            exact: false },
-    { to: '/settings',          icon: Settings,        label: t('nav.settings'),    exact: false },
+    { to: '/',                  icon: LayoutDashboard, label: t('nav.home'),        exact: true,  locked: false },
+    { to: '/tracks',            icon: MapPin,          label: t('nav.tracks'),      exact: false, locked: false },
+    { to: '/garage',            icon: Wrench,          label: garageLabel,          exact: false, locked: false },
+    { to: '/analytics',         icon: BarChart2,       label: analyticsLabel,       exact: false, locked: false },
+    {
+      to: canUseDataLogger ? '/data-comparison' : '/feature-teaser?feature=data-logger',
+      icon: Activity,
+      label: 'Data Logger',
+      exact: false,
+      locked: !canUseDataLogger,
+    },
+    {
+      to: canUseDataLogger ? '/data-comparison' : '/feature-teaser?feature=video-comparison',
+      icon: Film,
+      label: 'Video',
+      exact: false,
+      locked: !canUseDataLogger,
+    },
+    { to: '/weather',           icon: CloudRain,       label: 'Weather',            exact: false, locked: false },
+    { to: '/settings',          icon: Settings,        label: t('nav.settings'),    exact: false, locked: false },
   ]
 
   useEffect(() => { void refetch() }, [location.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -182,27 +197,29 @@ export function Sidebar() {
 
       {/* Nav */}
       <nav className="flex-1 py-4">
-        {navItems.map(({ to, icon: Icon, label, exact }) => (
+        {navItems.map(({ to, icon: Icon, label, exact, locked }) => (
           <NavLink
-            key={to}
+            key={`${to}-${label}`}
             to={to}
             end={exact}
             className={({ isActive }) =>
               [
                 'flex items-center gap-3 px-5 py-3 text-sm transition-colors duration-150 border-l-[3px]',
-                isActive
+                locked ? 'opacity-50' : '',
+                isActive && !locked
                   ? 'font-semibold'
                   : 'border-transparent text-[#6B7A99] hover:text-[#F0F0F0] hover:bg-[#1C1C28]',
               ].join(' ')
             }
-            style={({ isActive }) => isActive ? {
+            style={({ isActive }) => isActive && !locked ? {
               borderLeftColor: accent,
               color: accent,
               backgroundColor: accent + '1A',
             } : {}}
           >
             <Icon size={16} />
-            <span className="font-body">{label}</span>
+            <span className="font-body flex-1">{label}</span>
+            {locked && <Lock size={10} className="flex-shrink-0" />}
           </NavLink>
         ))}
       </nav>
