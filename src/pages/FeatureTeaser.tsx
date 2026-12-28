@@ -1,5 +1,5 @@
 import { useSearchParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, BarChart2, Film, Check } from 'lucide-react'
+import { ArrowLeft, BarChart2, Film, QrCode, Check } from 'lucide-react'
 import { Button } from '@/components/ui'
 
 type FeatureConfig = {
@@ -32,6 +32,18 @@ const FEATURES: Record<string, FeatureConfig> = {
       'Both cameras play in sync',
       'Speed, RPM & delta timer overlays',
       'Compare driver styles visually',
+    ],
+    tier: 'Pro Team',
+  },
+  'qr-mode': {
+    icon: <QrCode size={32} />,
+    name: 'QR Live Setup Mode',
+    description: 'Share your kart setup in real time with crew and mechanics.',
+    bullets: [
+      'Generate a QR code for your live setup',
+      'Mechanics scan and view on any device',
+      'Real-time setup changes visible instantly',
+      'No app needed for viewers',
     ],
     tier: 'Team & Pro Team',
   },

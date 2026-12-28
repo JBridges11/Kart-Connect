@@ -192,18 +192,18 @@ export function DashboardPage() {
       )}
 
       {/* Header */}
-      <div className="flex items-start justify-between gap-4 mb-6">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 mb-6">
+        <div className="min-w-0">
           <p className="text-text-muted text-sm mb-0.5">{getGreeting()}</p>
-          <h1 className="font-heading text-2xl font-bold text-text-primary leading-tight">{displayName}</h1>
+          <h1 className="font-heading text-2xl font-bold text-text-primary leading-tight truncate">{displayName}</h1>
           {!loading && (
             <p className="text-text-muted text-xs font-mono mt-1.5">
               {sessions.length} session{sessions.length !== 1 ? 's' : ''} · {trackCount} track{trackCount !== 1 ? 's' : ''}
             </p>
           )}
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0 pt-1">
-          <Button variant="secondary" size="sm" className="hidden md:flex" onClick={() => navigate('/race-weekend/new')}>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <Button variant="secondary" size="sm" onClick={() => navigate('/race-weekend/new')}>
             <Flag size={14} /> Race Weekend
           </Button>
           <Button onClick={() => navigate('/sessions/new')} size="sm">

@@ -73,7 +73,7 @@ export function BottomTabBar() {
           end={exact}
           className={({ isActive }) =>
             [
-              'flex-1 flex flex-col items-center justify-center py-2 gap-0.5 text-[10px] transition-colors',
+              'flex-1 flex flex-col items-center justify-center py-2 gap-0.5 text-[10px] transition-colors overflow-hidden',
               locked ? 'opacity-50' : '',
               isActive && !locked ? '' : 'text-[#6B7A99]',
             ].join(' ')
@@ -86,7 +86,7 @@ export function BottomTabBar() {
               <Lock size={8} className="absolute -top-0.5 -right-1.5 text-[#6B7A99]" />
             )}
           </div>
-          <span>{label}</span>
+          <span className="truncate w-full text-center">{label}</span>
         </NavLink>
       ))}
       </nav>

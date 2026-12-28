@@ -14,6 +14,7 @@ import {
   CloudRain,
   Film,
   Lock,
+  QrCode,
 } from 'lucide-react'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { useSyncStatus } from '@/hooks/useSyncStatus'
@@ -54,6 +55,7 @@ export function Sidebar() {
   const analyticsLabel = tier === 'team' || tier === 'pro_team' ? t('nav.leaderboard') : t('nav.analytics')
 
   const canUseDataLogger = tier === 'team' || tier === 'pro_team'
+  const canUseVideo = tier === 'pro_team'
 
   const navItems = [
     { to: '/',                  icon: LayoutDashboard, label: t('nav.home'),        exact: true,  locked: false },
@@ -68,9 +70,16 @@ export function Sidebar() {
       locked: !canUseDataLogger,
     },
     {
-      to: canUseDataLogger ? '/data-comparison' : '/feature-teaser?feature=video-comparison',
+      to: canUseVideo ? '/data-comparison' : '/feature-teaser?feature=video-comparison',
       icon: Film,
       label: 'Video',
+      exact: false,
+      locked: !canUseVideo,
+    },
+    {
+      to: canUseDataLogger ? '/race-weekend/new' : '/feature-teaser?feature=qr-mode',
+      icon: QrCode,
+      label: 'Live Setup',
       exact: false,
       locked: !canUseDataLogger,
     },
