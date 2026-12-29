@@ -125,9 +125,10 @@ function ProtectedLayout() {
 
   const hasAccess =
     subscription?.status === 'active' ||
-    (subscription?.status === 'trialing' &&
-      subscription?.trial_end != null &&
-      new Date(subscription.trial_end) > new Date())
+    (subscription?.status === 'trialing' && (
+      !subscription.trial_end ||
+      new Date(subscription.trial_end.replace(' ', 'T').replace(/\+00$/, '+00:00')) > new Date()
+    ))
   // /settings is always accessible so locked-out users can reach Manage Subscription
   // and Delete Account without buying a new plan.
   if (!hasAccess && location.pathname !== '/settings') return <Navigate to="/subscribe" replace />
