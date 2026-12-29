@@ -85,13 +85,14 @@ export function useSubscription() {
     if (abortRef.current) return // user changed while fetching
 
     if (!error) {
+      console.log('[useSubscription] fetch OK | uid:', uid, '| status:', data?.status ?? null, '| trial_end:', data?.trial_end ?? null)
       writeCache(uid, data)
       setSubscription(data)
       setFetchError(false)
       setLastFetchedUserId(uid)
     } else {
       // All retries failed
-      console.warn('[useSubscription] all retries failed:', error.message)
+      console.warn('[useSubscription] all retries failed | uid:', uid, '| error:', error.message)
       if (cached !== undefined) {
         // Fall back to cache — user can still use the app
         setSubscription(cached)

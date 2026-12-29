@@ -108,7 +108,7 @@ function MfaPromptBanner() {
 
 function ProtectedLayout() {
   const { user, loading, isClearing } = useAuth()
-  const { subscription, loading: subLoading } = useSubscription()
+  const { subscription, loading: subLoading, fetchError: subFetchError } = useSubscription()
   const location = useLocation()
 
   // Attempt deferred reload on each navigation (route change is a safe reload boundary).
@@ -124,9 +124,22 @@ function ProtectedLayout() {
 
   if (!user) return <Navigate to="/login" replace />
 
-  // /settings is always accessible so locked-out users can reach Manage Subscription
-  // and Delete Account without buying a new plan.
-  if (!hasActiveAccess(subscription) && location.pathname !== '/settings') return <Navigate to="/subscribe" replace />
+  const hasAccess = hasActiveAccess(subscription)
+  console.log(
+    '[ProtectedLayout] user:', user.id,
+    '| status:', subscription?.status ?? null,
+    '| trial_end:', subscription?.trial_end ?? null,
+    '| hasAccess:', hasAccess,
+    '| fetchError:', subFetchError,
+  )
+
+  // If the subscription fetch failed, do NOT redirect to /subscribe — let SubscriptionGate
+  // show the error/retry UI instead. Only redirect on a confirmed successful fetch with no access.
+  // /settings is always accessible so locked-out users can reach Manage Subscription and Delete Account.
+  if (!subFetchError && !hasAccess && location.pathname !== '/settings') {
+    console.warn('[ProtectedLayout] → redirecting to /subscribe (confirmed fetch, no access)')
+    return <Navigate to="/subscribe" replace />
+  }
 
   return (
     <div className="flex h-screen bg-bg-primary overflow-hidden">
