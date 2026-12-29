@@ -4,6 +4,7 @@ import { App as CapApp } from '@capacitor/app'
 import { ShieldAlert, X } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { useSubscription } from '@/hooks/useSubscription'
+import { hasActiveAccess } from '@/lib/subscriptionAccess'
 import { LanguageProvider } from '@/contexts/LanguageContext'
 import { TeamBrandingProvider } from '@/contexts/TeamBrandingContext'
 import { OfflineBanner } from '@/components/OfflineBanner'
@@ -123,15 +124,9 @@ function ProtectedLayout() {
 
   if (!user) return <Navigate to="/login" replace />
 
-  const hasAccess =
-    subscription?.status === 'active' ||
-    (subscription?.status === 'trialing' && (
-      !subscription.trial_end ||
-      new Date(subscription.trial_end.replace(' ', 'T').replace(/\+00$/, '+00:00')) > new Date()
-    ))
   // /settings is always accessible so locked-out users can reach Manage Subscription
   // and Delete Account without buying a new plan.
-  if (!hasAccess && location.pathname !== '/settings') return <Navigate to="/subscribe" replace />
+  if (!hasActiveAccess(subscription) && location.pathname !== '/settings') return <Navigate to="/subscribe" replace />
 
   return (
     <div className="flex h-screen bg-bg-primary overflow-hidden">
