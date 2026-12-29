@@ -1,61 +1,135 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
 import { hasActiveAccess, getTrialDaysLeft } from '@/lib/subscriptionAccess'
 import type { Subscription } from '@/types'
 
+const CACHE_KEY = (uid: string) => `kc_sub_${uid}`
+const MAX_RETRIES = 3
+const TIMEOUT_MS = 8000
+const BACKOFF_MS = [0, 1000, 2000] // delay before attempt 0, 1, 2
+
+function readCache(userId: string): Subscription | null | undefined {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY(userId))
+    if (raw === null) return undefined // nothing cached
+    if (raw === 'null') return null    // cached "no subscription"
+    return JSON.parse(raw) as Subscription
+  } catch {
+    return undefined
+  }
+}
+
+function writeCache(userId: string, sub: Subscription | null) {
+  try {
+    localStorage.setItem(CACHE_KEY(userId), sub === null ? 'null' : JSON.stringify(sub))
+  } catch { /* storage full — ignore */ }
+}
+
+async function fetchOnce(userId: string): Promise<{ data: Subscription | null; error: Error | null }> {
+  const fetchPromise = supabase
+    .from('subscriptions')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle()
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS)
+  )
+  try {
+    const result = await Promise.race([fetchPromise, timeoutPromise])
+    if (result.error) return { data: null, error: new Error(result.error.message) }
+    return { data: result.data ?? null, error: null }
+  } catch (e) {
+    return { data: null, error: e instanceof Error ? e : new Error(String(e)) }
+  }
+}
+
+async function fetchWithRetry(userId: string): Promise<{ data: Subscription | null; error: Error | null }> {
+  let lastError: Error | null = null
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    if (BACKOFF_MS[attempt]) {
+      await new Promise(r => setTimeout(r, BACKOFF_MS[attempt]))
+    }
+    const { data, error } = await fetchOnce(userId)
+    if (!error) return { data, error: null }
+    console.log(`[useSubscription] attempt ${attempt + 1}/${MAX_RETRIES} failed:`, error.message)
+    lastError = error
+  }
+  return { data: null, error: lastError }
+}
+
 export function useSubscription() {
   const { user } = useAuth()
   const [subscription, setSubscription] = useState<Subscription | null>(null)
-  // Track which user ID we last SUCCESSFULLY fetched for.
-  // loading stays true while user exists but we haven't yet completed a successful fetch —
-  // this prevents a React race where auth resolves (user non-null) in the same render
-  // frame that sub.loading is still false (from an earlier null-user early-exit),
-  // causing ProtectedLayout to see user+null-subscription and redirect to /subscribe.
   const [lastFetchedUserId, setLastFetchedUserId] = useState<string | null>(null)
   const [fetchLoading, setFetchLoading] = useState(false)
+  const [fetchError, setFetchError] = useState(false)
+  // Prevents a stale effect from updating state after user changes mid-flight
+  const abortRef = useRef(false)
 
+  // loading = true while user is set but we haven't resolved their subscription yet
   const loading = fetchLoading || (!!user && user.id !== lastFetchedUserId)
 
-  const fetch = useCallback(async () => {
+  const doFetch = useCallback(async (uid: string) => {
+    abortRef.current = false
+    setFetchLoading(true)
+    setFetchError(false)
+
+    // Seed from cache immediately so the app feels instant
+    const cached = readCache(uid)
+    if (cached !== undefined) {
+      setSubscription(cached)
+    }
+
+    const { data, error } = await fetchWithRetry(uid)
+    if (abortRef.current) return // user changed while fetching
+
+    if (!error) {
+      writeCache(uid, data)
+      setSubscription(data)
+      setFetchError(false)
+      setLastFetchedUserId(uid)
+    } else {
+      // All retries failed
+      console.warn('[useSubscription] all retries failed:', error.message)
+      if (cached !== undefined) {
+        // Fall back to cache — user can still use the app
+        setSubscription(cached)
+        setFetchError(true)
+      } else {
+        // No cache — show error UI (NOT redirect to /subscribe)
+        setSubscription(null)
+        setFetchError(true)
+      }
+      // Mark as "resolved" so loading = false (we're done, just errored)
+      setLastFetchedUserId(uid)
+    }
+    setFetchLoading(false)
+  }, [])
+
+  const retryFetch = useCallback(() => {
+    if (!user) return
+    // Reset so loading goes true again
+    setLastFetchedUserId(null)
+    setFetchError(false)
+    void doFetch(user.id)
+  }, [user, doFetch])
+
+  useEffect(() => {
     if (!user) {
+      abortRef.current = true
       setLastFetchedUserId(null)
       setSubscription(null)
+      setFetchError(false)
       return
     }
-    setFetchLoading(true)
-
-    const { data, error } = await supabase
-      .from('subscriptions')
-      .select('*')
-      .eq('user_id', user.id)
-      .single()
-
-    if (error) {
-      if (error.code === 'PGRST116') {
-        // No row — user has no subscription yet
-        setSubscription(null)
-        setLastFetchedUserId(user.id)
-      } else {
-        // Network/server error: log it but DO NOT update lastFetchedUserId.
-        // Keeping lastFetchedUserId !== user.id means loading stays true and
-        // the gate shows a spinner instead of redirecting. The effect will
-        // retry on the next render cycle.
-        console.error('[useSubscription] fetch error:', error)
-      }
-    } else {
-      setSubscription(data)
-      setLastFetchedUserId(user.id)
-    }
-
-    setFetchLoading(false)
-  }, [user])
-
-  useEffect(() => { void fetch() }, [fetch])
+    void doFetch(user.id)
+    return () => { abortRef.current = true }
+  }, [user, doFetch])
 
   const isActive = hasActiveAccess(subscription)
   const trialDaysLeft = getTrialDaysLeft(subscription)
   const tier = (isActive ? subscription?.tier : null) ?? null
 
-  return { subscription, loading, isActive, tier, trialDaysLeft, refetch: fetch }
+  return { subscription, loading, isActive, tier, trialDaysLeft, fetchError, retryFetch, refetch: retryFetch }
 }
