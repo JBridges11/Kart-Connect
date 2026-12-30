@@ -88,13 +88,16 @@ Extract the following values (return null for anything not visible or unclear):
 - low_speed: lowest/minimum speed value on the best lap as shown on the display (number, do not convert)
 - top_speed_unit: the unit shown on the display — exactly "kph" or "mph" (string)
 
-IMPORTANT — RPM ABBREVIATIONS:
-Dashboard displays frequently abbreviate RPM values. Common formats you must expand:
-  • "15.9" or "15.9k" or "15,9" in an RPM field → 15900
+IMPORTANT — RPM: ALWAYS read from the labelled field
+Find the label first ("MAX RPM", "MIN RPM", "REVS", "REV", "RPM MAX", etc.) and read the number in that field. Do not infer RPM from number magnitude alone — a number in the speed column is speed, not RPM.
+
+RPM can appear in several formats — always return a full integer:
+  • "16,800" or "12500"  → already full (16800, 12500)
+  • "16.8K" or "16.8k"  → multiply by 1000 → 16800
+  • "16.8" or "15,9" in an RPM field → multiply by 1000 → 16800, 15900
   • "14.2" in an RPM field → 14200
-  • "12500" already full → 12500
-The rule: if the displayed RPM value is below 100, it is abbreviated in thousands — multiply by 1000 to get the real value.
-Kart RPM always falls between 5000 and 20000. If your reading falls outside this range, recheck — you have likely misread or missed the abbreviation.
+
+Kart RPM always falls between 5000 and 20000. If your reading falls outside this range, recheck — you have likely misread the label or missed the abbreviation.
 
 SANITY RANGES (recheck any reading outside these):
   • Engine temp: 30°C – 200°C
@@ -159,7 +162,7 @@ serve(async (req) => {
     // Server-side safety net: if RPM still came back abbreviated, expand it
     for (const key of ['max_rpm', 'low_rpm'] as const) {
       const v = (result as Record<string, unknown>)[key]
-      if (typeof v === 'number' && v > 0 && v < 100) {
+      if (typeof v === 'number' && v > 0 && v < 1000) {
         (result as Record<string, unknown>)[key] = Math.round(v * 1000)
       }
     }
