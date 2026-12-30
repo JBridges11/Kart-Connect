@@ -57,11 +57,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const storedId = localStorage.getItem(LAST_USER_KEY)
         if (incomingId && storedId && incomingId !== storedId) {
           setIsClearing(true)
-          await clearUserData()
-          setIsClearing(false)
+          // Defer async work outside the onAuthStateChange callback to avoid
+          // the supabase-js auth mutex deadlock: any supabase call (including
+          // PostgREST queries inside flushQueueForUser) made while this async
+          // callback is executing can deadlock waiting for the same lock.
+          setTimeout(async () => {
+            await clearUserData()
+            setIsClearing(false)
+          }, 0)
         }
         // Flush any offline ops queued from the previous session.
-        if (incomingId) void flushQueueForUser(incomingId)
+        // Deferred: flushQueueForUser calls supabase.from() which needs
+        // supabase.auth.getSession() for the JWT — must run after callback exits.
+        if (incomingId) {
+          const uid = incomingId
+          setTimeout(() => void flushQueueForUser(uid), 0)
+        }
       } else if (event === 'SIGNED_IN') {
         // Mid-session sign-in (login form, OAuth, MFA). Use the ref first
         // (populated by INITIAL_SESSION), fall back to localStorage for the
@@ -70,10 +81,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const previousId = lastUserIdRef.current ?? storedPrevId
         if (incomingId && previousId && incomingId !== previousId) {
           setIsClearing(true)
-          await clearUserData()
-          setIsClearing(false)
+          setTimeout(async () => {
+            await clearUserData()
+            setIsClearing(false)
+          }, 0)
         }
-        if (incomingId) void flushQueueForUser(incomingId)
+        if (incomingId) {
+          const uid = incomingId
+          setTimeout(() => void flushQueueForUser(uid), 0)
+        }
       } else if (event === 'SIGNED_OUT') {
         // Covers explicit signOut(), token expiry, and sign-out in another tab.
         // Guard: only clear user data if we were actually signed in. Supabase can
@@ -81,25 +97,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // attempt fails; if lastUserIdRef is still null we haven't confirmed a real
         // session yet and should not wipe anything.
         if (lastUserIdRef.current) {
-          await clearUserData()
+          setTimeout(async () => { await clearUserData() }, 0)
         }
       }
 
       if (incomingId) localStorage.setItem(LAST_USER_KEY, incomingId)
       lastUserIdRef.current = incomingId
 
+      // Set session/user synchronously from the event data first
+      setSession(s)
+      setUser(s?.user ?? null)
+
       if (event === 'USER_UPDATED') {
-        // USER_UPDATED fires for any user attribute change (email, password, metadata).
-        // The session JWT may still carry the old email claim until the token is
-        // refreshed server-side, so call getUser() which always fetches the
-        // authoritative record from Supabase — this ensures the new email shows
-        // immediately after the confirmation link is clicked.
-        const { data } = await supabase.auth.getUser()
-        setSession(s)
-        setUser(data.user ?? s?.user ?? null)
-      } else {
-        setSession(s)
-        setUser(s?.user ?? null)
+        // USER_UPDATED fires for email/password/metadata changes. The session JWT
+        // may carry stale claims until the token refreshes, so fetch the authoritative
+        // user record — but deferred outside the callback to avoid the auth mutex
+        // deadlock (supabase.auth.getUser() tries to acquire the same lock).
+        setTimeout(async () => {
+          const { data } = await supabase.auth.getUser()
+          setUser(data.user ?? s?.user ?? null)
+        }, 0)
       }
 
       // INITIAL_SESSION is always the very first event — end the loading state here.

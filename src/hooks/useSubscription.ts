@@ -26,7 +26,7 @@ function writeCache(userId: string, sub: Subscription | null) {
   } catch { /* storage full — ignore */ }
 }
 
-async function fetchOnce(userId: string): Promise<{ data: Subscription | null; error: Error | null }> {
+async function fetchOnce(userId: string, attempt: number): Promise<{ data: Subscription | null; error: Error | null }> {
   const fetchPromise = supabase
     .from('subscriptions')
     .select('*')
@@ -37,9 +37,14 @@ async function fetchOnce(userId: string): Promise<{ data: Subscription | null; e
   )
   try {
     const result = await Promise.race([fetchPromise, timeoutPromise])
-    if (result.error) return { data: null, error: new Error(result.error.message) }
+    if (result.error) {
+      console.log(`[useSubscription] QUERY ERROR attempt ${attempt + 1}:`, result.error.code, result.error.message)
+      return { data: null, error: new Error(result.error.message) }
+    }
     return { data: result.data ?? null, error: null }
   } catch (e) {
+    const isTimeout = e instanceof Error && e.message === 'timeout'
+    console.log(`[useSubscription] ${isTimeout ? 'TIMEOUT' : 'FETCH ERROR'} attempt ${attempt + 1}:`, e)
     return { data: null, error: e instanceof Error ? e : new Error(String(e)) }
   }
 }
@@ -50,9 +55,8 @@ async function fetchWithRetry(userId: string): Promise<{ data: Subscription | nu
     if (BACKOFF_MS[attempt]) {
       await new Promise(r => setTimeout(r, BACKOFF_MS[attempt]))
     }
-    const { data, error } = await fetchOnce(userId)
+    const { data, error } = await fetchOnce(userId, attempt)
     if (!error) return { data, error: null }
-    console.log(`[useSubscription] attempt ${attempt + 1}/${MAX_RETRIES} failed:`, error.message)
     lastError = error
   }
   return { data: null, error: lastError }
@@ -124,8 +128,12 @@ export function useSubscription() {
       setFetchError(false)
       return
     }
-    void doFetch(user.id)
-    return () => { abortRef.current = true }
+    // Defer by one event-loop tick so the supabase onAuthStateChange callback
+    // has fully exited (releasing the auth mutex) before we make any PostgREST
+    // request. Without this, supabase.from().select() can deadlock trying to
+    // acquire the auth session lock that the callback still holds.
+    const timer = setTimeout(() => { void doFetch(user.id) }, 0)
+    return () => { clearTimeout(timer); abortRef.current = true }
   }, [user, doFetch])
 
   const isActive = hasActiveAccess(subscription)
