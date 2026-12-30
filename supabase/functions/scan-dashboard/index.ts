@@ -96,14 +96,15 @@ RPM can appear in several formats — always return a full integer:
   • "16.8K" or "16.8k"  → multiply by 1000 → 16800
   • "16.8" or "15,9" in an RPM field → multiply by 1000 → 16800, 15900
   • "14.2" in an RPM field → 14200
+  • "5.7" or "4.5" in an RPM field → multiply by 1000 → 5700, 4500 (low RPM is valid)
 
-Kart RPM always falls between 5000 and 20000. If your reading falls outside this range, recheck — you have likely misread the label or missed the abbreviation.
+Kart RPM always falls between 4000 and 20000. If your reading falls outside this range, recheck — you have likely misread the label or missed the abbreviation.
 
 SANITY RANGES (recheck any reading outside these):
   • Engine temp: 30°C – 200°C
   • Exhaust temp: 200°C – 800°C
   • Speed: 10 – 200 (kph or mph)
-  • RPM: 5000 – 20000 (after expanding abbreviations)
+  • RPM: 4000 – 20000 (after expanding abbreviations)
 
 Return ONLY a valid JSON object with exactly these keys. No explanation, no markdown.`
 
