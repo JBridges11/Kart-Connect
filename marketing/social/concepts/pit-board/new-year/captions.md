@@ -20,7 +20,7 @@ Stay tuned 👀
 
 ---
 
-# 10-day countdown (countdown-10-days.png): post 1 Jan
+# 10-day countdown (countdown-10-days.png): post 10 days before launch
 
 **A**
 ⏳ The countdown is on: Kart Connect goes live in 10 days!
@@ -45,141 +45,95 @@ kart-connect.com
 
 ---
 
-# Countdown 9 to 1: one post a day, 2 Jan to 10 Jan. The "Live now" video goes out on launch day.
+# Countdown 5 to 1: one post a day for the five days before launch. Each day has its own subject.
+# Order: 10 days, then 5, 4, 3, 2, 1, then the "Live now" video on launch day.
 
-All three options end with: kart-connect.com | @kart_connect
-
-## 9 days (countdown-09-days.png): post 2 Jan
-
-**A**
-9 days to go. ⏳ Kart Connect is nearly here: every setup saved and shared with your team, in one place.
-Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #countdown
-
-**B**
-Single figures! 9 days until Kart Connect goes live. Follow @kart_connect so you don't miss it 🔔
-#karting #kartracing #kartconnect #9daystogo
-
-**C**
-9 more sleeps. Then your setups, your weather and your data all live in one place 📲
-#karting #kartconnect #motorsport
-
-## 8 days (countdown-08-days.png): post 3 Jan
+## 5 days: your setups (countdown-05-days.png)
 
 **A**
-8 days to go. ⏳ Live weather and rain radar for your race day, right next to your setups.
+5 days to go. ⏳ Every setup, saved and shared with your team. No more scraps of paper, no more "what did we run last time?"
 Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #countdown
+kart-connect.com | @kart_connect
+#karting #kartracing #kartsetup #kartconnect
 
 **B**
-8 days until Kart Connect goes live. Wets or slicks? Soon you'll see the rain coming before you decide 🌧️
-#karting #kartracing #kartconnect #8daystogo
-
-**C**
-Just over a week. Kart Connect is almost on the grid 🏎️
-#karting #kartconnect #motorsport
-
-## 7 days (countdown-07-days.png): post 4 Jan
-
-**A**
-One week to go! ⏳ Kart Connect goes live in 7 days.
-Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #oneweektogo
-
-**B**
-This time next week, Kart Connect is live. Setups, live weather, Data Logger and session reports, all in one place 📲
-#karting #kartracing #kartconnect #7daystogo
-
-**C**
-7 days. Tell your team, tell your dad, tell your mechanic 👀
-#karting #kartconnect #motorsport
-
-## 6 days (countdown-06-days.png): post 5 Jan
-
-**A**
-6 days to go. ⏳ The Data Logger: load your data and see every lap, side by side.
-Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #datalogger
-
-**B**
-6 days until Kart Connect goes live. Where are you losing time? You're about to find out 📊
-#karting #kartracing #kartconnect #6daystogo
-
-**C**
-6 days. Getting close now 🔥
-#karting #kartconnect #motorsport
-
-## 5 days (countdown-05-days.png): post 6 Jan
-
-**A**
-Halfway there! ⏳ 5 days until Kart Connect goes live.
-Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #countdown
-
-**B**
-5 days to go. Session reports that show what you changed and what it did, ready to share with your team 📄
+Every run. Every change. One place. 📲 Kart Connect goes live in 5 days.
+Follow @kart_connect so you don't miss it 🔔
 #karting #kartracing #kartconnect #5daystogo
 
 **C**
-High five ✋ 5 days until launch.
+High five ✋ 5 days until your setups stop living in a notebook.
+kart-connect.com
 #karting #kartconnect #motorsport
 
-## 4 days (countdown-04-days.png): post 7 Jan
+## 4 days: live weather (countdown-04-days.png)
 
 **A**
-4 days to go. ⏳ Privateer, Team or Pro Team: there's a plan for every paddock, and Privateer starts with a 30-day free trial.
+4 days to go. ⏳ Live weather and rain radar for your race day, right next to your setups.
 Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #countdown
+kart-connect.com | @kart_connect
+#karting #kartracing #kartconnect #raceday
 
 **B**
-4 days until Kart Connect goes live. One driver or a full awning, everyone works from the same page 🤝
+Wets or slicks? 🌧️ In 4 days you'll see the rain coming before you decide.
+Kart Connect is almost here.
 #karting #kartracing #kartconnect #4daystogo
 
 **C**
-4 days. Nearly time to go racing 🏁
+4 days. See the rain before it lands ☔
+kart-connect.com
 #karting #kartconnect #motorsport
 
-## 3 days (countdown-03-days.png): post 8 Jan
+## 3 days: Data Logger (countdown-03-days.png)
 
 **A**
-Three. Two. One… almost. ⏳ Kart Connect goes live in 3 days.
+3 days to go. ⏳ The Data Logger: load your data and see every lap, side by side.
 Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #countdown
+kart-connect.com | @kart_connect
+#karting #kartracing #datalogger #kartconnect
 
 **B**
-3 days to go. Turn on notifications for @kart_connect so you're there on launch day 🔔
+Where is the time going? 📊 In 3 days, you'll be able to see it.
+Kart Connect goes live this week.
 #karting #kartracing #kartconnect #3daystogo
 
 **C**
-3 days. We can't wait to show you 👀
+Three. Two. One… almost. Every lap, side by side, in 3 days 👀
+kart-connect.com
 #karting #kartconnect #motorsport
 
-## 2 days (countdown-02-days.png): post 9 Jan
+## 2 days: session reports (countdown-02-days.png)
 
 **A**
-2 days to go. ⏳ The last weekend of guessing what you ran last time.
+2 days to go. ⏳ Session reports show what you changed and what it did, ready to share with your team.
 Stop guessing. Start winning. 🏁
-#karting #kartracing #kartconnect #countdown
+kart-connect.com | @kart_connect
+#karting #kartracing #kartconnect #sessionreport
 
 **B**
-Two more sleeps until Kart Connect goes live. Setups, live weather, Data Logger and reports, all in one place 📲
+Two setups. One report. 📄 See exactly what was different and which one was quicker.
+Kart Connect goes live in 2 days.
 #karting #kartracing #kartconnect #2daystogo
 
 **C**
-2 days. Engines warming up 🔥
+Two more sleeps. Then the guessing stops 🔥
+kart-connect.com
 #karting #kartconnect #motorsport
 
-## 1 day (countdown-01-day.png): post 10 Jan
+## 1 day: goes live tomorrow (countdown-01-day.png)
 
 **A**
 Tomorrow. 🏁 Kart Connect goes live.
+Your setups, live weather, the Data Logger and session reports, all in one place.
 Stop guessing. Start winning.
+kart-connect.com | @kart_connect
 #karting #kartracing #kartconnect #launchday
 
 **B**
-1 day to go! This time tomorrow you can sign up at kart-connect.com and start your first session 📲
+1 day to go! Turn on notifications for @kart_connect so you're there when we go live 🔔
 #karting #kartracing #kartconnect #1daytogo
 
 **C**
 One more sleep. See you on the grid tomorrow 👀🏁
+kart-connect.com
 #karting #kartconnect #motorsport
