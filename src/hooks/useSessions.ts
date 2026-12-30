@@ -20,11 +20,18 @@ export function useSessions() {
       setLoading(false)
     }
 
-    const { data: rows, error: err } = await supabase
+    const result = await supabase
       .from('sessions')
       .select(SESSION_SELECT)
       .order('session_date', { ascending: false })
       .order('created_at', { ascending: true })
+
+    const { data: rows, error: err } = result
+    const httpStatus = (result as { status?: number }).status ?? 0
+
+    if (err && (httpStatus === 400 || httpStatus === 404)) {
+      console.error('[useSessions] BAD QUERY (schema mismatch) | status:', httpStatus, '| code:', err.code, '| message:', err.message)
+    }
 
     if (err || !rows) {
       setOffline(true)

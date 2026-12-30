@@ -26,7 +26,7 @@ function writeCache(userId: string, sub: Subscription | null) {
   } catch { /* storage full — ignore */ }
 }
 
-async function fetchOnce(userId: string, attempt: number): Promise<{ data: Subscription | null; error: Error | null }> {
+async function fetchOnce(userId: string, attempt: number): Promise<{ data: Subscription | null; error: Error | null; retryable: boolean }> {
   const fetchPromise = supabase
     .from('subscriptions')
     .select('*')
@@ -38,14 +38,20 @@ async function fetchOnce(userId: string, attempt: number): Promise<{ data: Subsc
   try {
     const result = await Promise.race([fetchPromise, timeoutPromise])
     if (result.error) {
-      console.log(`[useSubscription] QUERY ERROR attempt ${attempt + 1}:`, result.error.code, result.error.message)
-      return { data: null, error: new Error(result.error.message) }
+      const status = (result as { status?: number }).status ?? 0
+      const isBadQuery = status === 400 || status === 404
+      if (isBadQuery) {
+        console.error('[useSubscription] BAD QUERY (not retrying) | status:', status, '| code:', result.error.code, '| message:', result.error.message)
+      } else {
+        console.log(`[useSubscription] QUERY ERROR attempt ${attempt + 1}:`, result.error.code, result.error.message)
+      }
+      return { data: null, error: new Error(result.error.message), retryable: !isBadQuery }
     }
-    return { data: result.data ?? null, error: null }
+    return { data: result.data ?? null, error: null, retryable: true }
   } catch (e) {
     const isTimeout = e instanceof Error && e.message === 'timeout'
     console.log(`[useSubscription] ${isTimeout ? 'TIMEOUT' : 'FETCH ERROR'} attempt ${attempt + 1}:`, e)
-    return { data: null, error: e instanceof Error ? e : new Error(String(e)) }
+    return { data: null, error: e instanceof Error ? e : new Error(String(e)), retryable: true }
   }
 }
 
@@ -55,9 +61,10 @@ async function fetchWithRetry(userId: string): Promise<{ data: Subscription | nu
     if (BACKOFF_MS[attempt]) {
       await new Promise(r => setTimeout(r, BACKOFF_MS[attempt]))
     }
-    const { data, error } = await fetchOnce(userId, attempt)
+    const { data, error, retryable } = await fetchOnce(userId, attempt)
     if (!error) return { data, error: null }
     lastError = error
+    if (!retryable) break // 400/404 = code bug, don't retry
   }
   return { data: null, error: lastError }
 }
