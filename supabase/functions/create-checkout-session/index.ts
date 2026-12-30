@@ -155,6 +155,7 @@ serve(async (req) => {
       custom_text: {
         submit: { message: submitMsg },
       },
+      allow_promotion_codes: true,
     })
 
     console.log('[checkout] session created:', session.id)
