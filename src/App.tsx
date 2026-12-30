@@ -125,19 +125,11 @@ function ProtectedLayout() {
   if (!user) return <Navigate to="/login" replace />
 
   const hasAccess = hasActiveAccess(subscription)
-  console.log(
-    '[ProtectedLayout] user:', user.id,
-    '| status:', subscription?.status ?? null,
-    '| trial_end:', subscription?.trial_end ?? null,
-    '| hasAccess:', hasAccess,
-    '| fetchError:', subFetchError,
-  )
 
-  // If the subscription fetch failed, do NOT redirect to /subscribe — let SubscriptionGate
-  // show the error/retry UI instead. Only redirect on a confirmed successful fetch with no access.
+  // Only redirect on a confirmed successful fetch with no access.
+  // On fetch error, fall through to SubscriptionGate which shows Retry UI.
   // /settings is always accessible so locked-out users can reach Manage Subscription and Delete Account.
   if (!subFetchError && !hasAccess && location.pathname !== '/settings') {
-    console.warn('[ProtectedLayout] → redirecting to /subscribe (confirmed fetch, no access)')
     return <Navigate to="/subscribe" replace />
   }
 

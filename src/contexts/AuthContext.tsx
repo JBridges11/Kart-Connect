@@ -48,7 +48,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // onAuthStateChange fires INITIAL_SESSION synchronously from storage, with
     // no network call, so it is safe on all platforms.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, s) => {
-      console.log('[AuthContext] event:', event, '| session:', !!s, '| userId:', s?.user?.id ?? 'none')
       const incomingId = s?.user?.id ?? null
 
       if (event === 'INITIAL_SESSION') {

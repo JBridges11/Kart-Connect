@@ -325,30 +325,38 @@ function saveTempUnit(u: TempUnit)         { setTempUnit(u);     localStorage.se
     if (!file || !user) return
     setAvatarError(null)
     setUploadingAvatar(true)
-    // Resize to max 256px and convert to base64 for reliable storage
-    const canvas = document.createElement('canvas')
-    const img    = new Image()
-    const url    = URL.createObjectURL(file)
+    const img = new Image()
+    const objectUrl = URL.createObjectURL(file)
     img.onload = async () => {
+      // Crop to square, resize to 256px, compress to JPEG — stays as a Blob (never base64)
       const size = Math.min(img.width, img.height)
-      canvas.width  = 256
+      const canvas = document.createElement('canvas')
+      canvas.width = 256
       canvas.height = 256
-      const ctx = canvas.getContext('2d')!
-      ctx.drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 256, 256)
-      URL.revokeObjectURL(url)
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
-      setAvatarUrl(dataUrl)
-      const { error } = await supabase.auth.updateUser({ data: { avatar_url: dataUrl } })
-      if (error) setAvatarError('Could not save profile photo.')
-      setUploadingAvatar(false)
-      if (fileInputRef.current) fileInputRef.current.value = ''
+      canvas.getContext('2d')!.drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 256, 256)
+      URL.revokeObjectURL(objectUrl)
+      canvas.toBlob(async blob => {
+        if (!blob) { setAvatarError('Could not process image.'); setUploadingAvatar(false); return }
+        // Upload to Storage — only the resulting public URL goes into the JWT, not the image bytes
+        const { error: uploadErr } = await supabase.storage
+          .from('avatars')
+          .upload(`${user.id}/avatar.jpg`, blob, { contentType: 'image/jpeg', upsert: true })
+        if (uploadErr) { setAvatarError('Could not upload photo.'); setUploadingAvatar(false); return }
+        const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(`${user.id}/avatar.jpg`)
+        const urlWithBust = `${publicUrl}?t=${Date.now()}`
+        setAvatarUrl(urlWithBust)
+        const { error: metaErr } = await supabase.auth.updateUser({ data: { avatar_url: urlWithBust } })
+        if (metaErr) setAvatarError('Photo uploaded but could not save to profile.')
+        setUploadingAvatar(false)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+      }, 'image/jpeg', 0.85)
     }
     img.onerror = () => {
-      URL.revokeObjectURL(url)
+      URL.revokeObjectURL(objectUrl)
       setAvatarError('Could not read image file.')
       setUploadingAvatar(false)
     }
-    img.src = url
+    img.src = objectUrl
   }
 
   // ── Team branding ─────────────────────────────────────────────────────────
