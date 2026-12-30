@@ -53,7 +53,7 @@ const TIERS: {
       'Shared baseline library',
       'Team manager view',
       'QR code live setup mode',
-      'Data Logger import (AiM, Unipro, Alfano, GoPro)',
+      'Data Logger import (AiM & Unipro)',
       'All Privateer features',
     ],
   },

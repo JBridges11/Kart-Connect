@@ -17,7 +17,7 @@ const FEATURES: Record<string, FeatureConfig> = {
     name: 'Data Logger Analysis',
     description: 'Analyse lap-by-lap data from your data logger or GPS device.',
     bullets: [
-      'Import AiM, Unipro & Alfano lap data',
+      'Import AiM & Unipro lap data',
       'GPS lap timing & track maps',
       'Side-by-side lap comparison',
       'Speed, RPM & temperature charts',

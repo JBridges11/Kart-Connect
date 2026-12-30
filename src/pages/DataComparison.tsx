@@ -1857,7 +1857,7 @@ function DriverPanel({ slot, idx, onUpdate, userId, karts, onGPSLoaded, effectiv
     const isAld  = nameLow.endsWith('.ald')
 
     if (!isOcd && !isDrk && !isXdrk && !isXrk && !isXrz && !isAld) {
-      onUpdate(p => ({ ...p, csvError: 'Unsupported file type. Accepted: .ocd (Unipro), .xrk (AiM / MyChron — use the XRK file from your session folder), .ald (Alfano)' }))
+      onUpdate(p => ({ ...p, csvError: 'Unsupported file type. Accepted: .ocd (Unipro), .xrk / .xrz (AiM / MyChron)' }))
       return
     }
 
@@ -2032,11 +2032,11 @@ function DriverPanel({ slot, idx, onUpdate, userId, karts, onGPSLoaded, effectiv
               <div className="flex flex-wrap justify-center gap-1.5 mb-3">
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-500/15 text-green-600 dark:text-green-400 text-[10px] font-semibold">.ocd — Unipro ✓</span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-500/15 text-green-600 dark:text-green-400 text-[10px] font-semibold">.xrk / .xrz — AiM ✓</span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-bg-elevated text-text-muted text-[10px] font-semibold">.ald — Alfano</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 text-[10px] font-semibold">.ald — Alfano (coming soon)</span>
               </div>
               <label className="cursor-pointer inline-flex items-center px-3 py-1 rounded-card bg-accent-primary/10 border border-accent-primary/20 text-accent-primary text-xs font-bold hover:bg-accent-primary/20 transition-colors">
                 Browse
-                <input type="file" accept=".ocd,.xrk,.ald" className="hidden" onChange={e => void handleCsvFiles(e.target.files)} />
+                <input type="file" accept=".ocd,.xrk,.xrz" className="hidden" onChange={e => void handleCsvFiles(e.target.files)} />
               </label>
             </div>
           </div>
@@ -2117,7 +2117,7 @@ export function DataComparisonPage() {
             Data Logger
           </h2>
           <p className="text-text-muted text-sm max-w-sm">
-            The Data Logger is available on Team and Pro Team plans. Upgrade your subscription to analyse lap data from AiM, Unipro, Alfano and GoPro.
+            The Data Logger is available on Team and Pro Team plans. Upgrade your subscription to analyse lap data from AiM and Unipro loggers.
           </p>
         </div>
       </PageWrapper>
@@ -2713,8 +2713,7 @@ export function DataComparisonPage() {
           <div className="bg-bg-card border border-border-color rounded-card p-5">
             <p className="font-heading font-bold text-text-primary text-base mb-2">The first karting tool that compares across all major logger brands</p>
             <p className="text-sm text-text-muted leading-relaxed">
-              Drop a CSV from any logger brand into Driver A and Driver B above — AiM, Unipro, Alfano, Starlane — and see both sessions
-              compared side by side.
+              Drop a file from your AiM or Unipro logger into Driver A and Driver B above and see both sessions compared side by side.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3">
@@ -2758,7 +2757,7 @@ export function DataComparisonPage() {
               {[
                 { brand: 'AiM MyChron 5 / 5S', note: 'GPS + G-force' },
                 { brand: 'AiM MyChron 6', note: 'GPS + G-force' },
-                { brand: 'Alfano Pro 6 / 7 / 8', note: 'GPS on Pro 6 GPS model' },
+                { brand: 'Alfano Pro 6 / 7 / 8', note: 'Coming soon' },
                 { brand: 'Unipro 6003 / 6004', note: 'GPS + optional steering angle' },
                 { brand: 'Starlane Stealth GPS', note: 'GPS' },
                 { brand: 'Starlane Davinci', note: 'GPS + G-force' },
