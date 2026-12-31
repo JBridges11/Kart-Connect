@@ -2139,7 +2139,10 @@ export function DataComparisonPage() {
     const r = restoreSlot(PERSIST_KEY_B)
     return r ? { ...emptySlot(), session: r.session, driverName: r.driverName } : emptySlot()
   })
-  const [tab, setTab] = useState<Tab>('laps')
+  const [tab, setTab] = useState<Tab>(() => {
+    const r = restoreSlot(PERSIST_KEY_A) || restoreSlot(PERSIST_KEY_B)
+    return r?.session?.type === 'gps' ? 'track' : 'laps'
+  })
   const [selectedLaps, setSelectedLaps] = useState<LapRow[]>([])
   const [traceMode, setTraceMode] = useState<'overlay' | 'separate'>('overlay')
   const [separateLapKey, setSeparateLapKey] = useState<string | null>(null)
@@ -2641,8 +2644,8 @@ export function DataComparisonPage() {
     : null
 
   const TABS: { id: Tab; label: string; gpsOnly?: boolean }[] = [
-    { id: 'laps',     label: 'Lap Times' },
     { id: 'track',    label: 'Track',     gpsOnly: true },
+    { id: 'laps',     label: 'Lap Times' },
     { id: 'analysis', label: 'Analysis',  gpsOnly: true },
     { id: 'sectors',  label: 'Sectors',   gpsOnly: true },
     { id: 'export',   label: 'Export' },
@@ -2832,6 +2835,7 @@ export function DataComparisonPage() {
                     onClick={() => setTab('laps')}
                     className="px-5 py-2 rounded-card bg-accent-primary text-bg-base font-heading font-bold text-xs uppercase tracking-wide hover:opacity-90 transition-opacity"
                   >View Lap Times →</button>
+
                 )}
               </div>
 
