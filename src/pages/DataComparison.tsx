@@ -2078,15 +2078,23 @@ const PERSIST_KEY_B = 'kc-dl-slot-b'
 const PARSE_VERSION = 12
 
 function persistSlot(key: string, slot: DriverSlot) {
-  try {
-    if (!slot.session) { localStorage.removeItem(key); return }
-    // Strip lapGroups from GPS sessions — these duplicate all GPS points and double storage size.
-    // Keep lapCrossingTimesS (just an array of timestamps, tiny) so detected laps survive navigation.
-    const session: AnySession = slot.session.type === 'gps'
-      ? { type: 'gps', session: { ...slot.session.session, lapGroups: [] } }
-      : slot.session
-    localStorage.setItem(key, JSON.stringify({ v: PARSE_VERSION, session, driverName: slot.driverName }))
-  } catch { /* storage full — silently skip */ }
+  if (!slot.session) { try { localStorage.removeItem(key) } catch { /* ignore */ }; return }
+  // For GPS sessions try decreasing point densities until it fits in localStorage quota.
+  // lap-type sessions are already compact so they always fit on the first attempt.
+  const thinFactors = slot.session.type === 'gps' ? [1, 2, 5, 10, 20] : [1]
+  let session: AnySession = slot.session.type === 'gps'
+    ? { type: 'gps', session: { ...slot.session.session, lapGroups: [] } }
+    : slot.session
+  for (const factor of thinFactors) {
+    if (slot.session.type === 'gps' && factor > 1) {
+      const full = (slot.session as { type: 'gps'; session: ImportedGPSSession }).session
+      session = { type: 'gps', session: { ...full, lapGroups: [], points: full.points.filter((_, i) => i % factor === 0) } }
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify({ v: PARSE_VERSION, session, driverName: slot.driverName }))
+      return
+    } catch { /* quota exceeded — try with fewer points */ }
+  }
 }
 
 function restoreSlot(key: string): { session: AnySession; driverName: string | null } | null {
