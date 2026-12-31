@@ -794,8 +794,8 @@ function SpeedTraceCanvas({ laps, colors, height = 440, fillHeight, enabledChann
           }
         }
         const absMax = Math.max(Math.abs(minDelta), Math.abs(maxDelta), 0.5)
-        const rounded = Math.ceil(absMax * 4) / 4
-        const yStep = rounded > 1 ? 0.5 : 0.25
+        const yStep = absMax > 1 ? 1 : 0.5
+        const rounded = Math.ceil(absMax / yStep) * yStep
         return { id: 'delta', label: 'Δ Time (s)', top, height: chH, minVal: -rounded, maxVal: rounded, yStep, get: () => null }
       }
       if (ch.id === 'elapsed') {
@@ -803,8 +803,8 @@ function SpeedTraceCanvas({ laps, colors, height = 440, fillHeight, enabledChann
           const pts = l.points
           return pts.length > 1 ? pts[pts.length - 1].timeS - pts[0].timeS : 0
         }), 10)
-        const rounded = Math.ceil(maxDuration / 5) * 5
-        const yStep = rounded > 60 ? 10 : 5
+        const yStep = maxDuration > 90 ? 20 : maxDuration > 40 ? 10 : 5
+        const rounded = Math.ceil(maxDuration / yStep) * yStep
         return { id: 'elapsed', label: 'Elapsed (s)', top, height: chH, minVal: 0, maxVal: rounded, yStep, get: () => null }
       }
       const allVals = gpsLaps.flatMap(l => l.points.map(p => ch.get(p))).filter((v): v is number => v != null)
