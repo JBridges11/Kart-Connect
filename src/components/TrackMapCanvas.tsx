@@ -72,9 +72,8 @@ export function TrackMapCanvas({ sessions, colors, hoverDistM, setSFMode, onSetS
       ribbonWorldRef.current = []
       return
     }
-    // Don't reset the viewport when switching to full-track sessions for S/F placement —
-    // only reset when the user genuinely changes their lap selection.
-    if (!setSFModeRef.current) userHasZoomedRef.current = false
+    // Always reset viewport when GPS data changes so the track stays centred
+    userHasZoomedRef.current = false
     const canvas = canvasRef.current
     const container = containerRef.current
     if (!canvas || !container) return
