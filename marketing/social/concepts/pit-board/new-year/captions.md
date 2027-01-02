@@ -137,3 +137,26 @@ kart-connect.com | @kart_connect
 One more sleep. See you on the grid tomorrow 👀🏁
 kart-connect.com
 #karting #kartconnect #motorsport
+
+---
+
+# Testers wanted (testers-wanted.png): post 10 days before launch
+
+**A**
+We're 10 days from launch and we want your feedback before we go live. 🏁
+We're looking for 5 people to test Kart Connect over the next 10 days. Use it, tell us what you think, and you'll get 30 days' free access to Team and Pro Team.
+Only 5 places. DM @kart_connect to get involved 📩
+Stop guessing. Start winning.
+#karting #kartracing #kartconnect #testerswanted
+
+**B**
+Want to try Kart Connect before anyone else? 👀
+5 testers wanted for the next 10 days. All we ask for is honest feedback. In return: 30 days free on Team and Pro Team.
+DM us to grab a place 📩
+#karting #kartracing #kartconnect #motorsport
+
+**C**
+5 places. 10 days. Your honest opinion. 📲
+Help us get Kart Connect right before launch and get 30 days' free access to Team and Pro Team.
+DM @kart_connect
+#karting #kartconnect #testerswanted
